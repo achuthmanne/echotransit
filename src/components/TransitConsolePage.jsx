@@ -1100,39 +1100,41 @@ function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isAc
           : 'border-white/15'
       }`}
     >
-      {/* Header bar: Language Label & Clean State */}
+      {/* Header bar: Language Label & Clean State (Locked height so status swaps never shift layout) */}
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/10 select-none font-sans">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans leading-4">
           {LANG_DISPLAY_NAMES[langCode] || langCode.toUpperCase()}
         </span>
-        {isActive ? (
-          <span className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-sky-400 font-sans">
-            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-            Broadcasting Now
-          </span>
-        ) : isLit ? (
-          <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-emerald-400 font-sans">
-            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
-            </svg>
-            Broadcast Complete
-          </span>
-        ) : (
-          <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-600 font-sans">
-            Standby
-          </span>
-        )}
+        <div className="h-4 flex items-center justify-end shrink-0">
+          {isActive ? (
+            <span className="inline-flex items-center gap-1.5 text-[10px] leading-4 font-medium uppercase tracking-wider text-sky-400 font-sans">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+              Broadcasting Now
+            </span>
+          ) : isLit ? (
+            <span className="inline-flex items-center gap-1 text-[10px] leading-4 font-medium uppercase tracking-wider text-emerald-400 font-sans">
+              <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
+              </svg>
+              Broadcast Complete
+            </span>
+          ) : (
+            <span className="text-[10px] leading-4 font-medium uppercase tracking-wider text-zinc-600 font-sans">
+              Standby
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Real-time Spoken Text (Clean, crisp, zero blur/glow) */}
-      <p className={`text-[15px] sm:text-base leading-relaxed antialiased tracking-normal ${fontClass}`}>
+      {/* Real-time Spoken Text (Uniform font-normal across Standby/Active/Complete so box size never jumps) */}
+      <p className={`text-[15px] sm:text-base leading-relaxed antialiased tracking-normal font-normal ${fontClass}`}>
         {litPart && (
-          <span className="text-white font-medium">
+          <span className="text-white">
             {litPart}
           </span>
         )}
         {unlitPart && (
-          <span className="text-zinc-500 font-normal">
+          <span className="text-zinc-500">
             {unlitPart}
           </span>
         )}
