@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { RailwayAnnouncementPlayer, buildRailwayAudioSequence } from '../utils/announcementAudioEngine';
+import RailwayLedClock from './RailwayLedClock';
 
 const RAILWAY_TRAINS = [
   // 1. Telangana Express (HYB ⇄ NDLS)
@@ -524,7 +525,7 @@ const LIVE_MOVEMENT_PHASES = [
 ];
 
 const ALERTS_EXCEPTIONS_PHASES = [
-  { id: 'delayed', label: 'Delayed', full: 'Train Delayed' },
+  { id: 'delayed', label: 'Delayed / On Time', full: 'Train Delayed or Running On Time' },
   { id: 'platform_change', label: 'Platform Change', full: 'Platform Change' },
   { id: 'diverted', label: 'Diverted', full: 'Train Diverted' },
   { id: 'cancelled', label: 'Cancelled', full: 'Train Cancelled' },
@@ -603,6 +604,13 @@ const TRANSLATION_MAP = {
     NZM: { en: 'Hazrat Nizamuddin', te: 'హజ్రత్ నిజాముద్దీన్', hi: 'हज़रत निज़ामुद्दीन', ta: 'ஹசரத் நிசாமுதீன்', ml: 'ഹസ്രത്ത് നിസാമുദ്ദീൻ' },
     BSB: { en: 'Varanasi', te: 'వారణాసి', hi: 'वाराणसी', ta: 'வாரணாசி', ml: 'വാരാണസി' },
     BPL: { en: 'Bhopal', te: 'భోపాల్', hi: 'भोपाल', ta: 'போபால்', ml: 'ഭോപ്പാൽ' },
+    ASR: { en: 'Amritsar', te: 'అమృత్‌సర్', hi: 'अमृतसर', ta: 'அமிர்தசரஸ்', ml: 'അമൃത്സർ' },
+    HWH: { en: 'Howrah', te: 'హౌరా', hi: 'हावड़ा', ta: 'ஹவுரா', ml: 'ഹൗറ' },
+    KOAA: { en: 'Kolkata', te: 'కోల్‌కతా', hi: 'कोलकाता', ta: 'கொல்கத்தா', ml: 'കൊൽക്കത്ത' },
+    SBC: { en: 'KSR Bengaluru', te: 'బెంగళూరు', hi: 'बेंगलुरु', ta: 'பெங்களூரு', ml: 'ബെംഗളൂരു' },
+    SMVB: { en: 'SMVT Bengaluru', te: 'బెంగళూరు', hi: 'बेंगलुरु', ta: 'பெங்களூரு', ml: 'ബെംഗളൂരു' },
+    MMCT: { en: 'Mumbai Central', te: 'ముంబై సెంట్రల్', hi: 'मुंबई सेंट्रल', ta: 'மும்பை சென்ட்ரல்', ml: 'മുംബൈ സെൻട്രൽ' },
+    MYS: { en: 'Mysuru', te: 'మైసూరు', hi: 'मैसूरु', ta: 'மைசூரு', ml: 'മൈസൂരു' },
   },
   trains: {
     telangana_express: { en: 'Telangana Express', te: 'తెలంగాణ ఎక్స్‌ప్రెస్', hi: 'तेलंगाना एक्सप्रेस', ta: 'தெலுங்கானா எக்ஸ்பிரஸ்', ml: 'തെലങ്കാന എക്സ്പ്രസ്സ്' },
@@ -655,30 +663,179 @@ const formatVia = (list, lang) => {
     return `${list.slice(0, -1).join(', ')} மற்றும் ${list[list.length - 1]} வழியாக`;
   }
   if (lang === 'ml') {
-    return `${list.join(', ')} വഴി`;
+    if (list.length === 1) return `${list[0]} വഴി`;
+    return `${list.slice(0, -1).join(', ')} കൂടാതെ ${list[list.length - 1]} വഴി`;
   }
   return list.join(', ');
+};
+
+// Format station names for Diverted Route ("A, B, and C" / "A మరియు B" / "A കൂടാതെ B")
+const formatStationListOnly = (list, lang) => {
+  if (!list || list.length === 0) return '';
+  if (list.length === 1) return list[0];
+  if (lang === 'en') {
+    if (list.length === 2) return `${list[0]} and ${list[1]}`;
+    return `${list.slice(0, -1).join(', ')}, and ${list[list.length - 1]}`;
+  }
+  if (lang === 'te') return `${list.slice(0, -1).join(', ')} మరియు ${list[list.length - 1]}`;
+  if (lang === 'hi') return `${list.slice(0, -1).join(', ')} और ${list[list.length - 1]}`;
+  if (lang === 'ta') return `${list.slice(0, -1).join(', ')} மற்றும் ${list[list.length - 1]}`;
+  if (lang === 'ml') return `${list.slice(0, -1).join(', ')} കൂടാതെ ${list[list.length - 1]}`;
+  return list.join(', ');
+};
+
+// All 25 stations verified with full multi-lingual MP3 assets on disk for Diverted Route Selection
+const DIVERSION_STATION_OPTIONS = [
+  { code: 'SC', name: 'Secunderabad', audioKey: 'secunderabad' },
+  { code: 'HYB', name: 'Hyderabad', audioKey: 'hyderabad' },
+  { code: 'KCG', name: 'Kacheguda', audioKey: 'kacheguda' },
+  { code: 'LPI', name: 'Lingampalli', audioKey: 'lingampalli' },
+  { code: 'BZA', name: 'Vijayawada', audioKey: 'vijayawada' },
+  { code: 'GNT', name: 'Guntur', audioKey: 'guntur' },
+  { code: 'VSKP', name: 'Visakhapatnam', audioKey: 'visakhapatnam' },
+  { code: 'TPTY', name: 'Tirupati', audioKey: 'tirupati' },
+  { code: 'CTO', name: 'Chittoor', audioKey: 'chittoor' },
+  { code: 'RAL', name: 'Repalle', audioKey: 'repalle' },
+  { code: 'COA', name: 'Kakinada Port', audioKey: 'kakinada_port' },
+  { code: 'MAS', name: 'Chennai Central', audioKey: 'mgr_chennai_central' },
+  { code: 'TBM', name: 'Tambaram', audioKey: 'tambaram' },
+  { code: 'TVC', name: 'Thiruvananthapuram', audioKey: 'thiruvananthapuram_central' },
+  { code: 'NDLS', name: 'New Delhi', audioKey: 'new_delhi' },
+  { code: 'NZM', name: 'Hazrat Nizamuddin', audioKey: 'hazrat_nizamuddin' },
+  { code: 'BSB', name: 'Varanasi', audioKey: 'varanasi' },
+  { code: 'BPL', name: 'Bhopal', audioKey: 'bhopal' },
+  { code: 'ASR', name: 'Amritsar', audioKey: 'amritsar' },
+  { code: 'HWH', name: 'Howrah', audioKey: 'howrah' },
+  { code: 'KOAA', name: 'Kolkata', audioKey: 'kolkata' },
+  { code: 'SBC', name: 'KSR Bengaluru', audioKey: 'ksr_bengaluru' },
+  { code: 'SMVB', name: 'SMVT Bengaluru', audioKey: 'smvt_bengaluru' },
+  { code: 'MMCT', name: 'Mumbai Central', audioKey: 'mumbai_central' },
+  { code: 'MYS', name: 'Mysuru', audioKey: 'mysuru' },
+];
+
+const TELUGU_ORDINAL_PLATFORMS = {
+  1: 'ఒకటవ', 2: 'రెండవ', 3: 'మూడవ', 4: 'నాలుగవ', 5: 'ఐదవ',
+  6: 'ఆరవ', 7: 'ఏడవ', 8: 'ఎనిమిదవ', 9: 'తొమ్మిదవ', 10: 'పదవ',
+  11: 'పదకొండవ', 12: 'పన్నెండవ', 13: 'పదమూడవ', 14: 'పద్నాలుగవ', 15: 'పదిహేనవ',
+  16: 'పదహారవ', 17: 'పదిహేడవ', 18: 'పద్దెనిమిదవ', 19: 'పందొమ్మిదవ', 20: 'ఇరవయ్యవ',
+  21: 'ఇరవై ఒకటవ', 22: 'ఇరవై రెండవ', 23: 'ఇరవై మూడవ', 24: 'ఇరవై నాలుగవ',
+};
+
+const TAMIL_ORDINAL_PLATFORMS = {
+  1: 'ஒன்றாவது', 2: 'இரண்டாவது', 3: 'மூன்றாவது', 4: 'நான்காவது', 5: 'ஐந்தாவது',
+  6: 'ஆறாவது', 7: 'ஏழாவது', 8: 'எட்டாவது', 9: 'ஒன்பதாவது', 10: 'பத்தாவது',
+  11: 'பதினொன்றாவது', 12: 'பன்னிரண்டாவது', 13: 'பதின்மூன்றாவது', 14: 'பதினான்காவது', 15: 'பதினைந்தாவது',
+  16: 'பதினாறாவது', 17: 'பதினேழாவது', 18: 'பதினெட்டாவது', 19: 'பத்தொன்பதாவது', 20: 'இருபதாவது',
+  21: 'இருபத்தி ஒன்றாவது', 22: 'இருபத்தி இரண்டாவது', 23: 'இருபத்தி மூன்றாவது', 24: 'இருபத்தி நான்காவது',
+};
+
+const MALAYALAM_ORDINAL_PLATFORMS = {
+  1: 'ഒന്നാമത്തെ', 2: 'രണ്ടാമത്തെ', 3: 'മൂന്നാമത്തെ', 4: 'നാലാമത്തെ', 5: 'അഞ്ചാമത്തെ',
+  6: 'ആറാമത്തെ', 7: 'ഏഴാമത്തെ', 8: 'എട്ടാമത്തെ', 9: 'ഒൻപതാമത്തെ', 10: 'പത്താമത്തെ',
+  11: 'പതിനൊന്നാമത്തെ', 12: 'പന്ത്രണ്ടാമത്തെ', 13: 'പതിമൂന്നാമത്തെ', 14: 'പതിനാലാമത്തെ', 15: 'പതിനഞ്ചാമത്തെ',
+  16: 'പതിനാറാമത്തെ', 17: 'പതിനേഴാമത്തെ', 18: 'പതിനെട്ടാമത്തെ', 19: 'പത്തൊൻപതാമത്തെ', 20: 'ഇരുപതാമത്തെ',
+  21: 'ഇരുപത്തിയൊന്നാമത്തെ', 22: 'ഇരുപത്തിരണ്ടാമത്തെ', 23: 'ഇരുപത്തിമൂന്നാമത്തെ', 24: 'ഇരുപത്തിനാലാമത്തെ',
+};
+
+const TELUGU_NUMBER_UNITS = [
+  '', 'ఒకటి', 'రెండు', 'మూడు', 'నాలుగు', 'ఐదు', 'ఆరు', 'ఏడు', 'ఎనిమిది', 'తొమ్మిది', 'పది',
+  'పదకొండు', 'పన్నెండు', 'పదమూడు', 'పద్నాలుగు', 'పదిహేను', 'పదహారు', 'పదిహేడు', 'పద్దెనిమిది', 'పందొమ్మిది',
+];
+const TELUGU_TENS = { 2: 'ఇరవై', 3: 'ముప్పై', 4: 'నలభై', 5: 'యాభై' };
+const numberToTeluguWords = (n) => {
+  if (n <= 0) return 'సున్నా';
+  if (n < 20) return TELUGU_NUMBER_UNITS[n] || String(n);
+  const t = Math.floor(n / 10);
+  const u = n % 10;
+  const tenWord = TELUGU_TENS[t] || '';
+  return u > 0 ? `${tenWord} ${TELUGU_NUMBER_UNITS[u]}` : tenWord;
+};
+
+const HINDI_NUMBERS_WORDS = [
+  'शून्य', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'छह', 'सात', 'आठ', 'नौ', 'दस',
+  'ग्यारह', 'बारह', 'तेरह', 'चौदह', 'पंद्रह', 'सोलह', 'सत्रह', 'अठारह', 'उन्नीस', 'बीस',
+  'इक्कीस', 'बाईस', 'तेईस', 'चौबीस', 'पच्चीस', 'छब्बीस', 'सत्ताईस', 'अट्ठाईस', 'उनतीस', 'तीस',
+  'इकतीस', 'बत्तीस', 'तैंतीस', 'चौंतीस', 'पैंतीस', 'छत्तीस', 'सैंतीस', 'अड़तीस', 'उनतालीस', 'चालीस',
+  'इकतालीस', 'बयालीस', 'तैंतालीस', 'चवालीस', 'पैंतालीस', 'छियालीस', 'सैंतालीस', 'अड़तालीस', 'उनचास', 'पचास',
+  'इक्यावन', 'बावन', 'तिरेपन', 'चौवन', 'पचपन', 'छप्पन', 'सत्तावन', 'अट्ठावन', 'उनसठ',
+];
+const numberToHindiWords = (n) => HINDI_NUMBERS_WORDS[n] || String(n);
+
+const TAMIL_NUMBER_UNITS = [
+  '', 'ஒன்று', 'இரண்டு', 'மூன்று', 'நான்கு', 'ஐந்து', 'ஆறு', 'ஏழு', 'எட்டு', 'ஒன்பது', 'பத்து',
+  'பதினொன்று', 'பன்னிரண்டு', 'பதின்மூன்று', 'பதினான்கு', 'பதினைந்து', 'பதினாறு', 'பதினேழு', 'பதினெட்டு', 'பத்தொன்பது',
+];
+const TAMIL_TENS_EXACT = { 2: 'இருபது', 3: 'முப்பது', 4: 'நாற்பது', 5: 'ஐம்பது' };
+const TAMIL_TENS_PREFIX = { 2: 'இருபத்தி', 3: 'முப்பத்தி', 4: 'நாற்பத்தி', 5: 'ஐம்பத்தி' };
+const numberToTamilWords = (n) => {
+  if (n <= 0) return 'பூஜ்ஜியம்';
+  if (n < 20) return TAMIL_NUMBER_UNITS[n] || String(n);
+  const t = Math.floor(n / 10);
+  const u = n % 10;
+  return u > 0 ? `${TAMIL_TENS_PREFIX[t]} ${TAMIL_NUMBER_UNITS[u]}` : TAMIL_TENS_EXACT[t];
+};
+
+const MALAYALAM_NUMBER_UNITS = [
+  '', 'ഒന്ന്', 'രണ്ട്', 'മൂന്ന്', 'നാല്', 'അഞ്ച്', 'ആറ്', 'ഏഴ്', 'എട്ട്', 'ഒൻപത്', 'പത്ത്',
+  'പതിനൊന്ന്', 'പന്ത്രണ്ട്', 'പതിമൂന്ന്', 'പതിനാല്', 'പതിനഞ്ച്', 'പതിനാറ്', 'പതിനേഴ്', 'പതിനെട്ട്', 'പത്തൊൻപത്',
+];
+const MALAYALAM_TENS_EXACT = { 2: 'ഇരുപത്', 3: 'മുപ്പത്', 4: 'നാൽപത്', 5: 'അൻപത്' };
+const MALAYALAM_TENS_PREFIX = { 2: 'ഇരുപത്തി', 3: 'മുപ്പത്തി', 4: 'നാൽപത്തി', 5: 'അൻപത്തി' };
+const numberToMalayalamWords = (n) => {
+  if (n <= 0) return 'പൂജ്യം';
+  if (n < 20) return MALAYALAM_NUMBER_UNITS[n] || String(n);
+  const t = Math.floor(n / 10);
+  const u = n % 10;
+  return u > 0 ? `${MALAYALAM_TENS_PREFIX[t]}${MALAYALAM_NUMBER_UNITS[u]}` : MALAYALAM_TENS_EXACT[t];
+};
+
+const OPENING_PHRASE = {
+  te: { normal: 'ప్రయాణికులకు విజ్ఞప్తి.', urgent: 'అత్యవసర గమనిక.' },
+  hi: { normal: 'यात्रीगण कृपया ध्यान दें।', urgent: 'आवश्यक सूचना।' },
+  en: { normal: 'May I have your attention please.', urgent: 'Urgent attention please.' },
+  ta: { normal: 'பயணிகளின் கவனத்திற்கு.', urgent: 'அவசர அறிவிப்பு.' },
+  ml: { normal: 'യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്.', urgent: 'അടിയന്തര അറിയിപ്പ്.' },
 };
 
 const generateAnnouncementText = (lang, {
   train,
   platform,
+  oldPlatform,
   phase,
   viaStations,
+  skippedStations = [],
   scheduledHours = '06',
   scheduledMins = '45',
+  delayHours = 0,
+  delayMinutes = 0,
+  isUrgent = false,
 }) => {
   if (!train) return '';
+  const buildText = () => {
   const trainNo = train.no;
   const trainName = (TRANSLATION_MAP.trains[train.trainKey] && TRANSLATION_MAP.trains[train.trainKey][lang]) || train.name;
   const from = getStationTranslation(train.from, lang);
   const to = getStationTranslation(train.to, lang);
   const viaList = (viaStations || []).map((v) => getStationTranslation(v, lang)).filter(Boolean);
   const viaPart = formatVia(viaList, lang);
+  const divertedNamesPart = formatStationListOnly(viaList, lang);
+  const skippedList = (skippedStations || []).map((v) => getStationTranslation(v, lang)).filter(Boolean);
+  const skippedNamesPart = formatStationListOnly(skippedList, lang);
   const pfNum = (platform || 'PF 1').replace(/\D/g, '') || '1';
+  const pfInt = Math.min(24, Math.max(1, parseInt(pfNum, 10) || 1));
+  const oldPfNum = (oldPlatform || train.platform || 'PF 1').replace(/\D/g, '') || '1';
+  const oldPfInt = Math.min(24, Math.max(1, parseInt(oldPfNum, 10) || 1));
+  const tePlatWord = TELUGU_ORDINAL_PLATFORMS[pfInt] || pfNum;
+  const teOldPlatWord = TELUGU_ORDINAL_PLATFORMS[oldPfInt] || oldPfNum;
+  const taPlatWord = TAMIL_ORDINAL_PLATFORMS[pfInt] || pfNum;
+  const taOldPlatWord = TAMIL_ORDINAL_PLATFORMS[oldPfInt] || oldPfNum;
+  const mlPlatWord = MALAYALAM_ORDINAL_PLATFORMS[pfInt] || pfNum;
+  const mlOldPlatWord = MALAYALAM_ORDINAL_PLATFORMS[oldPfInt] || oldPfNum;
   const depH = String(scheduledHours || '06').padStart(2, '0');
   const depM = String(scheduledMins || '45').padStart(2, '0');
   const mVal = parseInt(scheduledMins, 10) || 0;
+  const dH = Math.max(0, parseInt(delayHours, 10) || 0);
+  const dM = Math.max(0, parseInt(delayMinutes, 10) || 0);
 
   if (lang === 'te') {
     switch (phase) {
@@ -693,15 +850,24 @@ const generateAnnouncementText = (lang, {
       case 'departure':
         return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, ${pfNum} వ నంబరు ప్లాట్‌ఫారమ్ నుండి బయలుదేరుటకు సిద్ధంగా ఉన్నది. ధన్యవాదములు.`;
       case 'terminated':
-        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి వచ్చినది, ${pfNum} వ నంబరు ప్లాట్‌ఫారమ్ పైకి చేరుకున్నది, ఇక్కడితో తన ప్రయాణాన్ని ముగించింది. ధన్యవాదములు.`;
-      case 'delayed':
-        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, తన నిర్ణీత సమయానికంటే ఆలస్యంగా నడుస్తున్నది. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము.`;
+        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${pfNum} వ నంబరు ప్లాట్‌ఫారమ్ పైకి చేరుకున్నది. ఇక్కడితో తన ప్రయాణాన్ని ముగిస్తుంది. ధన్యవాదములు.`;
+      case 'delayed': {
+        if (dH === 0 && dM === 0) {
+          return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, తన నిర్ణీత సమయానికి నడుస్తున్నది. ధన్యవాదములు.`;
+        }
+        const teHourPart = dH > 0 ? `${dH === 1 ? 'ఒక' : numberToTeluguWords(dH)} ${dH === 1 ? 'గంట' : (dM > 0 ? 'గంటల' : 'గంటలు')}` : '';
+        const teMinPart = dM > 0 ? `${numberToTeluguWords(dM)} ${dM === 1 ? 'నిమిషము' : 'నిమిషాలు'}` : '';
+        const teDelayPhrase = [teHourPart, teMinPart].filter(Boolean).join(' ');
+        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${teDelayPhrase} ఆలస్యంగా నడుస్తున్నది. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము. ధన్యవాదములు.`;
+      }
       case 'platform_change':
-        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, ఇప్పుడు ${pfNum} వ నంబరు ప్లాట్‌ఫారమ్ పైకి రానున్నది. ప్రయాణికులు ఈ మార్పును గమనించగలరు.`;
+        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${teOldPlatWord} నంబరు ప్లాట్‌ఫారమ్ పైకి రావలసినది, ఇకపై ${tePlatWord} నంబరు ప్లాట్‌ఫారమ్ పైకి వచ్చును. ప్రయాణికులు ఈ మార్పును గమనించగలరు. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము.`;
       case 'diverted':
-        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, ${viaPart ? viaPart + ' ' : ''}దారి మళ్లించబడినది. ప్రయాణికులు గమనించగలరు.`;
+        return divertedNamesPart
+          ? `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${divertedNamesPart} మీదుగా దారి మళ్లించబడినది${skippedNamesPart ? `, మరియు ${skippedNamesPart} మీదుగా వెళ్ళదు` : ''}. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము. ధన్యవాదములు.`
+          : `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, దారి మళ్లించబడినది${skippedNamesPart ? `, మరియు ${skippedNamesPart} మీదుగా వెళ్ళదు` : ''}. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము. ధన్యవాదములు.`;
       case 'cancelled':
-        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, రద్దు చేయబడినది. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము.`;
+        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${to} వరకు వెళ్ళునది, రద్దు చేయబడినది. ప్రయాణికులకు కలిగిన అసౌకర్యానికి చింతిస్తున్నాము. ధన్యవాదములు.`;
       default:
         return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${from} నుండి ${viaPart ? viaPart + ' ' : ''}${to} వరకు వెళ్ళునది, మరికొద్ది నిమిషములలో ${pfNum} వ నంబరు ప్లాట్‌ఫారమ్ పైకి రానున్నది. ధన్యవాదములు.`;
     }
@@ -720,15 +886,24 @@ const generateAnnouncementText = (lang, {
       case 'departure':
         return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर, ${to} को जाने वाली, प्लेटफार्म संख्या ${pfNum} से प्रस्थान करने के लिए तैयार है। धन्यवाद।`;
       case 'terminated':
-        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर आई है, प्लेटफार्म संख्या ${pfNum} पर आ चुकी है, यहीं समाप्त होती है। धन्यवाद।`;
-      case 'delayed':
-        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर ${to} को जाने वाली, अपने निर्धारित समय से देरी से चल रही है। हुई असुविधा के लिए हमें खेद है।`;
+        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, प्लेटफार्म संख्या ${pfNum} पर आ चुकी है। यहीं समाप्त होगी। धन्यवाद।`;
+      case 'delayed': {
+        if (dH === 0 && dM === 0) {
+          return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, अपने निर्धारित समय पर चल रही है। धन्यवाद।`;
+        }
+        const hiHourPart = dH > 0 ? `${numberToHindiWords(dH)} ${dH === 1 ? 'घंटा' : 'घंटे'}` : '';
+        const hiMinPart = dM > 0 ? `${numberToHindiWords(dM)} मिनट` : '';
+        const hiDelayPhrase = [hiHourPart, hiMinPart].filter(Boolean).join(' ');
+        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, अपने निर्धारित समय से ${hiDelayPhrase} की देरी से चल रही है। हुई असुविधा के लिए हमें खेद है। धन्यवाद।`;
+      }
       case 'platform_change':
-        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर ${to} को जाने वाली, अब प्लेटफार्म संख्या ${pfNum} पर आएगी। यात्री कृपया इस परिवर्तन पर ध्यान दें।`;
+        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, जो प्लेटफार्म संख्या ${oldPfNum} पर आने वाली थी, अब प्लेटफार्म संख्या ${pfNum} पर आएगी। यात्री कृपया इस परिवर्तन पर ध्यान दें। हुई असुविधा के लिए हमें खेद है।`;
       case 'diverted':
-        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर ${to} को जाने वाली, ${viaPart ? viaPart + ' ' : ''}परिवर्तित की गयी है। यात्री ध्यान दें।`;
+        return divertedNamesPart
+          ? `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${divertedNamesPart} के रास्ते परिवर्तित की गई है${skippedNamesPart ? `, और ${skippedNamesPart} होकर नहीं जाएगी` : ''}। हुई असुविधा के लिए हमें खेद है। धन्यवाद।`
+          : `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, परिवर्तित की गई है${skippedNamesPart ? `, और ${skippedNamesPart} होकर नहीं जाएगी` : ''}। हुई असुविधा के लिए हमें खेद है। धन्यवाद।`;
       case 'cancelled':
-        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर ${to} को जाने वाली, रद्द कर दी गई है। हुई असुविधा के लिए हमें खेद है।`;
+        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर ${to} को जाने वाली, रद्द कर दी गई है। हुई असुविधा के लिए हमें खेद है। धन्यवाद।`;
       default:
         return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, ${from} से चलकर, ${viaPart ? viaPart + ', ' : ''}${to} को जाने वाली, थोड़ी ही देर में प्लेटफार्म संख्या ${pfNum} पर आ रही है। धन्यवाद।`;
     }
@@ -747,15 +922,24 @@ const generateAnnouncementText = (lang, {
       case 'departure':
         return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, is ready to leave platform number ${pfNum}. Thank you.`;
       case 'terminated':
-        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from}, has arrived on platform number ${pfNum}, terminates here. Thank you.`;
-      case 'delayed':
-        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, is running late. Inconvenience caused is deeply regretted.`;
+        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from}, terminates here, has arrived on platform number ${pfNum}. Thank you.`;
+      case 'delayed': {
+        if (dH === 0 && dM === 0) {
+          return `May I have your attention please. Train number ${trainNo}, ${trainName}, is running on right time. Thank you.`;
+        }
+        const enParts = [];
+        if (dH > 0) enParts.push(`${dH} ${dH === 1 ? 'hour' : 'hours'}`);
+        if (dM > 0) enParts.push(`${dM} ${dM === 1 ? 'minute' : 'minutes'}`);
+        return `May I have your attention please. Train number ${trainNo}, ${trainName}, is running late by ${enParts.join(' and ')}. Inconvenience caused is deeply regretted. Thank you.`;
+      }
       case 'platform_change':
-        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, will now arrive on platform number ${pfNum}. Passengers are requested to note this change.`;
+        return `May I have your attention please. Train number ${trainNo}, ${trainName}, scheduled to arrive on platform number ${oldPfNum}, will now arrive on platform number ${pfNum}. Passengers are requested to note the change. Inconvenience caused is deeply regretted.`;
       case 'diverted':
-        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, has been diverted ${viaPart ? viaPart + '. ' : ''}Passengers may please note.`;
+        return divertedNamesPart
+          ? `May I have your attention please. Train number ${trainNo}, ${trainName}, has been diverted via ${divertedNamesPart}${skippedNamesPart ? `, and will not touch ${skippedNamesPart}` : ''}. Inconvenience caused is deeply regretted. Thank you.`
+          : `May I have your attention please. Train number ${trainNo}, ${trainName}, has been diverted${skippedNamesPart ? `, and will not touch ${skippedNamesPart}` : ''}. Inconvenience caused is deeply regretted. Thank you.`;
       case 'cancelled':
-        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, has been cancelled. Inconvenience caused is deeply regretted.`;
+        return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, has been cancelled. Inconvenience caused is deeply regretted. Thank you.`;
       default:
         return `May I have your attention please. Train number ${trainNo}, ${trainName}, from ${from} to ${to}, ${viaPart ? viaPart + ', ' : ''}is arriving shortly on platform number ${pfNum}. Thank you.`;
     }
@@ -774,15 +958,24 @@ const generateAnnouncementText = (lang, {
       case 'departure':
         return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${to} வரை செல்லும், நடைமேடை எண் ${pfNum} லிருந்து புறப்பட தயாராக உள்ளது. நன்றி.`;
       case 'terminated':
-        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து வந்துள்ளது, நடைமேடை எண் ${pfNum} இல் வந்து சேர்ந்துள்ளது, இத்துடன் தனது பயணத்தை முடித்துக் கொள்கிறது. நன்றி.`;
-      case 'delayed':
-        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${to} வரை செல்லும், தனது குறிப்பிட்ட நேரத்திலிருந்து தாமதமாக இயங்குகிறது. பயணிகளுக்கு ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம்.`;
+        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, நடைமேடை எண் ${taPlatWord} இல் வந்து சேர்ந்துள்ளது. இத்துடன் தனது பயணத்தை முடித்துக்கொள்கிறது. நன்றி.`;
+      case 'delayed': {
+        if (dH === 0 && dM === 0) {
+          return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, தனது குறிப்பிட்ட நேரத்திற்கு ஓடிக்கொண்டிருக்கிறது. நன்றி.`;
+        }
+        const taHourPart = dH > 0 ? `${dH === 1 ? 'ஒரு' : numberToTamilWords(dH)} மணி` : '';
+        const taMinPart = dM > 0 ? `${numberToTamilWords(dM)} ${dM === 1 ? 'நிமிடம்' : 'நிமிடங்கள்'}` : '';
+        const taDelayPhrase = [taHourPart, taMinPart].filter(Boolean).join(' ');
+        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, தனது குறிப்பிட்ட நேரத்திலிருந்து ${taDelayPhrase} தாமதமாக ஓடிக்கொண்டிருக்கிறது. ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். நன்றி.`;
+      }
       case 'platform_change':
-        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${to} வரை செல்லும், இப்போது நடைமேடை எண் ${pfNum} க்கு வரும். பயணிகள் இந்த மாற்றத்தை கவனத்தில் கொள்ளவும்.`;
+        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, நடைமேடை எண் ${taOldPlatWord} இல் வரவேண்டிய, இனி நடைமேடை எண் ${taPlatWord} இல் வந்து சேரும். பயணிகள் இந்த மாற்றத்தை கவனத்தில் கொள்ளவும். ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம்.`;
       case 'diverted':
-        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${to} வரை செல்லும், ${viaPart ? viaPart + ' ' : ''}மாற்றிவிடப்பட்டுள்ளது. பயணிகள் கவனிக்கவும்.`;
+        return divertedNamesPart
+          ? `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${divertedNamesPart} வழியாக மாற்றிவிடப்பட்டுள்ளது${skippedNamesPart ? `, மற்றும் ${skippedNamesPart} வழியாகச் செல்லாது` : ''}. ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். நன்றி.`
+          : `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, மாற்றிவிடப்பட்டுள்ளது${skippedNamesPart ? `, மற்றும் ${skippedNamesPart} வழியாகச் செல்லாது` : ''}. ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். நன்றி.`;
       case 'cancelled':
-        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${to} வரை செல்லும், ரத்து செய்யப்பட்டுள்ளது. பயணிகளுக்கு ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம்.`;
+        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} இலிருந்து ${to} செல்லும், ரத்து செய்யப்பட்டுள்ளது. ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். நன்றி.`;
       default:
         return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, ${from} லிருந்து ${viaPart ? viaPart + ', ' : ''}${to} வரை செல்லும், சற்று நேரத்தில் நடைமேடை எண் ${pfNum} க்கு வந்து சேரும். நன்றி.`;
     }
@@ -801,21 +994,37 @@ const generateAnnouncementText = (lang, {
       case 'departure':
         return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, പ്ലാറ്റ്‌ഫോം നമ്പർ ${pfNum} ൽ നിന്നും പുറപ്പെടാൻ തയ്യാറായി നിൽക്കുന്നു. നന്ദി.`;
       case 'terminated':
-        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ എത്തിയത്, പ്ലാറ്റ്‌ഫോം നമ്പർ ${pfNum} ൽ എത്തിച്ചേർന്നിരിക്കുന്നു, ഇവിടെ യാത്ര അവസാനിപ്പിക്കുന്നതാണ്. നന്ദി.`;
-      case 'delayed':
-        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, നിശ്ചിത സമയത്തേക്കാൾ വൈകിയാണ് ഓടുന്നത്. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു.`;
+        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${mlPlatWord} പ്ലാറ്റ്ഫോമിൽ എത്തിച്ചേർന്നിരിക്കുന്നു. ഇവിടെ യാത്ര അവസാനിപ്പിക്കുന്നതാണ്. നന്ദി.`;
+      case 'delayed': {
+        if (dH === 0 && dM === 0) {
+          return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, കൃത്യസമയത്ത് ഓടിക്കൊണ്ടിരിക്കുന്നു. നന്ദി.`;
+        }
+        const mlHourPart = dH > 0 ? `${dH === 1 ? 'ഒരു' : numberToMalayalamWords(dH)} മണിക്കൂർ` : '';
+        const mlMinPart = dM > 0 ? `${numberToMalayalamWords(dM)} മിനിറ്റ്` : '';
+        const mlDelayPhrase = [mlHourPart, mlMinPart].filter(Boolean).join(' ');
+        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, നിശ്ചിത സമയത്തേക്കാൾ ${mlDelayPhrase} വൈകിയാണ് ഓടുന്നത്. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു. നന്ദി.`;
+      }
       case 'platform_change':
-        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, ഇപ്പോൾ പ്ലാറ്റ്‌ഫോം നമ്പർ ${pfNum} ലേക്ക് വരുന്നതാണ്. യാത്രക്കാർ ഈ മാറ്റം ശ്രദ്ധിക്കേണ്ടതാണ്.`;
+        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${mlOldPlatWord} പ്ലാറ്റ്ഫോമിലേക്ക് എത്തേണ്ടിയിരുന്ന, ഇനി മുതൽ ${mlPlatWord} പ്ലാറ്റ്ഫോമിലേക്ക് വരുന്നതാണ്. യാത്രക്കാർ ഈ മാറ്റം ശ്രദ്ധിക്കേണ്ടതാണ്. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു.`;
       case 'diverted':
-        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, ${viaPart ? viaPart + ' ' : ''}തിരിച്ചുവിട്ടിരിക്കുന്നു. യാത്രക്കാർ ശ്രദ്ധിക്കുക.`;
+        return divertedNamesPart
+          ? `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${divertedNamesPart} വഴി തിരിച്ചുവിട്ടിരിക്കുന്നു${skippedNamesPart ? `, കൂടാതെ ${skippedNamesPart} വഴി കടന്നുപോകുന്നതല്ല` : ''}. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു. നന്ദി.`
+          : `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, വഴി തിരിച്ചുവിട്ടിരിക്കുന്നു${skippedNamesPart ? `, കൂടാതെ ${skippedNamesPart} വഴി കടന്നുപോകുന്നതല്ല` : ''}. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു. നന്ദി.`;
       case 'cancelled':
-        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, റദ്ദാക്കിയിരിക്കുന്നു. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു.`;
+        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${to} വരെ പോകുന്ന, റദ്ദാക്കിയിരിക്കുന്നു. യാത്രക്കാർക്കുണ്ടായ അസൗകര്യത്തിൽ ഖേദിക്കുന്നു. നന്ദി.`;
       default:
         return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. വണ്ടി നമ്പർ ${trainNo}, ${trainName}, ${from} മുതൽ ${viaPart ? viaPart + ', ' : ''}${to} വരെ പോകുന്ന, അല്പ സമയത്തിനകം പ്ലാറ്റ്‌ഫോം നമ്പർ ${pfNum} ലേക്ക് എത്തിച്ചേരുന്നതാണ്. നന്ദി.`;
     }
   }
 
   return '';
+  };
+
+  const baseText = buildText();
+  if (isUrgent && OPENING_PHRASE[lang] && baseText.startsWith(OPENING_PHRASE[lang].normal)) {
+    return OPENING_PHRASE[lang].urgent + baseText.slice(OPENING_PHRASE[lang].normal.length);
+  }
+  return baseText;
 };
 
 const STATION_ACOUSTIC_FACILITIES = {
@@ -950,6 +1159,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const [customMins, setCustomMins] = useState('45');
   const [platformPage, setPlatformPage] = useState(0); // 0: PF 1-8, 1: PF 9-16, 2: PF 17-24
   const [selectedLanguages, setSelectedLanguages] = useState(['te', 'hi', 'en']); // Native Telugu + Hindi + English all active by default
+  const [broadcastPriority, setBroadcastPriority] = useState('normal'); // 'normal' | 'high'
+  const [skippedViaStations, setSkippedViaStations] = useState([]);
+  const [divertedAddedStations, setDivertedAddedStations] = useState([]);
+  const [isDivertedDropdownOpen, setIsDivertedDropdownOpen] = useState(false);
+  const [divertedSearchQuery, setDivertedSearchQuery] = useState('');
   const [selectedZones, setSelectedZones] = useState(PHASE_RECOMMENDED_ZONES['arrival']); // Auto recommended based on operational phase
   const [isBroadcastingActive, setIsBroadcastingActive] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState({
@@ -961,6 +1175,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const dropdownRef = useRef(null);
   const categoryDropdownRef = useRef(null);
   const stationDropdownRef = useRef(null);
+  const divertedDropdownRef = useRef(null);
   const customMinsRef = useRef(null);
 
   // Stop any active audio broadcast on component unmount
@@ -1102,6 +1317,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     }
     setIsTrainDropdownOpen(false);
     setTrainSearchQuery('');
+    setSkippedViaStations([]);
+    setDivertedAddedStations([]);
+    setIsDivertedDropdownOpen(false);
+    setDivertedSearchQuery('');
   };
 
   const handleSelectStation = (station) => {
@@ -1113,6 +1332,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setSelectedStation(station);
     setIsStationDropdownOpen(false);
     setStationSearchQuery('');
+    setSkippedViaStations([]);
+    setDivertedAddedStations([]);
+    setIsDivertedDropdownOpen(false);
+    setDivertedSearchQuery('');
     
     // Dynamically apply official Indian Railways language policy for this station
     const newLangs = station.languages || ['hi', 'en'];
@@ -1138,27 +1361,67 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     }
   };
 
+  const stopActiveBroadcast = () => {
+    if (railwayPlayerRef.current) {
+      railwayPlayerRef.current.stop();
+    }
+    setIsBroadcastingActive(false);
+    setBroadcastProgress({ activeLang: null, langProgress: {} });
+  };
+
   // Operational Logic for Via Route Visibility:
-  // VIA ON (3 Phases): Arrival, Halting, Diverted (ONLY when category is movement and train actually has via stations)
-  // VIA OFF (6 Phases): Approaching, Departure, Terminated, Delayed, Platform Change, Cancelled
+  // VIA ON (Arrival, Halting): Regular Via Stations
+  // DIVERTED: Dual Input (Regular Route skip [x] + New Alternate Diverted Stations)
   const isViaRouteActive = ['arrival', 'halting', 'diverted'].includes(selectedPhase);
   const isDiverted = selectedPhase === 'diverted';
-  const rawViaStations = isDiverted 
-    ? (selectedTrain?.divertedVia || selectedTrain?.via || [])
-    : (selectedTrain?.via || []);
-  const isViaInputVisible = selectedCategory === 'movement' && isViaRouteActive && rawViaStations.length > 0;
-  const activeViaStations = isViaInputVisible ? rawViaStations : [];
+  const regularViaStations = selectedTrain?.via || [];
+  const remainingRegularVia = regularViaStations.filter((s) => !skippedViaStations.includes(s));
+  const isRegularViaVisible = selectedCategory === 'movement' && ['arrival', 'halting'].includes(selectedPhase) && regularViaStations.length > 0;
+  const isDivertedPanelVisible = selectedCategory === 'movement' && isDiverted;
+  const activeViaStations = isDiverted
+    ? (divertedAddedStations.length > 0
+        ? divertedAddedStations.map((s) => `${s.name} (${s.code})`)
+        : (skippedViaStations.length > 0 ? remainingRegularVia : []))
+    : (isRegularViaVisible ? regularViaStations : []);
+
+  // Operational Logic: Platform change requires selecting a DIFFERENT PF; Diverted allows either skipping OR adding stations (with >=1 active route station)
+  const rawAssignedPfNum = parseInt((selectedTrain?.platform || 'PF 1').replace(/\D/g, ''), 10) || 1;
+  const assignedPlatform = rawAssignedPfNum <= selectedStation.platforms ? `PF ${rawAssignedPfNum}` : 'PF 1';
+  const isPlatformChangeActive = selectedPhase === 'platform_change';
+  const isPlatformChangePending = isPlatformChangeActive && selectedPlatform === assignedPlatform;
+  const hasDiversionAction = divertedAddedStations.length > 0 || skippedViaStations.length > 0;
+  const isDivertedSelectionPending = isDiverted && (!hasDiversionAction || activeViaStations.length === 0);
+  const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending;
+
+  const handleToggleSkipRegularVia = (stn) => {
+    stopActiveBroadcast();
+    setSkippedViaStations((prev) =>
+      prev.includes(stn) ? prev.filter((item) => item !== stn) : [...prev, stn]
+    );
+  };
+
+  const handleAddDivertedStation = (stnObj) => {
+    stopActiveBroadcast();
+    setDivertedAddedStations((prev) => {
+      if (prev.some((item) => item.code === stnObj.code)) return prev;
+      return [...prev, stnObj];
+    });
+    setDivertedSearchQuery('');
+  };
+
+  const handleRemoveDivertedStation = (code) => {
+    stopActiveBroadcast();
+    setDivertedAddedStations((prev) => prev.filter((item) => item.code !== code));
+  };
 
   // 100% Authentic CRIS RDSO Concatenative Audio Broadcast Engine Trigger
   const handleStartAnnouncement = () => {
     if (isBroadcastingActive) {
-      if (railwayPlayerRef.current) {
-        railwayPlayerRef.current.stop();
-      }
-      setIsBroadcastingActive(false);
-      setBroadcastProgress({ activeLang: null, langProgress: {} });
+      stopActiveBroadcast();
       return;
     }
+
+    if (isBroadcastBlocked) return;
 
     // Map operational railway phase to authentic CRIS audio sequence status
     let statusKey = 'arrival';
@@ -1169,18 +1432,31 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     else if (selectedPhase === 'departure') statusKey = 'ready_to_leave';
     else if (selectedPhase === 'delayed') statusKey = 'running_late';
     else if (selectedPhase === 'cancelled') statusKey = 'cancelled';
-    else if (selectedPhase === 'platform_change' || selectedPhase === 'diverted') statusKey = 'approaching';
+    else if (selectedPhase === 'platform_change') statusKey = 'platform_change';
+    else if (selectedPhase === 'diverted') statusKey = 'diverted';
 
-    const isUrgent = ['platform_change', 'cancelled', 'diverted'].includes(selectedPhase);
+    const isUrgent = broadcastPriority === 'high';
     const platNumber = selectedPlatform.replace(/\D/g, '') || '1';
+    const oldPlatNumber = (selectedTrain?.platform || 'PF 1').replace(/\D/g, '') || '1';
 
-    // Extract via audio keys strictly when via route is active and shown on screen (matches Display Board text 100%)
-    const viaAudioKeys = activeViaStations.map((s) => {
-      const match = s.match(/\(([A-Z]+)\)/);
-      const code = match ? match[1] : s.trim().toUpperCase();
-      const jn = RAILWAY_JUNCTIONS.find((j) => j.code === code);
-      return jn ? jn.audioKey : '';
-    }).filter(Boolean);
+    // Extract via audio keys strictly from active route (newly added alternate stations or remaining regular stations when skipped)
+    const viaAudioKeys = (isDiverted && divertedAddedStations.length > 0)
+      ? divertedAddedStations.map((s) => s.audioKey).filter(Boolean)
+      : activeViaStations.map((s) => {
+          const match = s.match(/\(([A-Z]+)\)/);
+          const code = match ? match[1] : s.trim().toUpperCase();
+          const st = DIVERSION_STATION_OPTIONS.find((j) => j.code === code) || RAILWAY_JUNCTIONS.find((j) => j.code === code);
+          return st ? st.audioKey : '';
+        }).filter(Boolean);
+
+    const skippedAudioKeys = isDiverted
+      ? skippedViaStations.map((s) => {
+          const match = s.match(/\(([A-Z]+)\)/);
+          const code = match ? match[1] : s.trim().toUpperCase();
+          const st = DIVERSION_STATION_OPTIONS.find((j) => j.code === code) || RAILWAY_JUNCTIONS.find((j) => j.code === code);
+          return st ? st.audioKey : '';
+        }).filter(Boolean)
+      : [];
 
     // Build multi-lingual audio sequence across station's official priority languages
     const langs = selectedStation.languages || ['te', 'hi', 'en'];
@@ -1205,11 +1481,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         fromStation: selectedTrain?.fromKey || 'hyderabad',
         toStation: selectedTrain?.toKey || 'new_delhi',
         viaStations: viaAudioKeys,
+        skippedStations: skippedAudioKeys,
         platform: platNumber,
+        oldPlatform: oldPlatNumber,
         status: statusKey,
         isUrgent,
-        delayHours: 0,
-        delayMinutes: 15,
+        delayHours: delayInfo?.delayHours || 0,
+        delayMinutes: delayInfo?.delayMinutes || 0,
         depHours: customHours || scheduledHours || '06',
         depMins: customMins || scheduledMins || '45',
       });
@@ -1313,71 +1591,150 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setPlatformPage((p) => Math.min(totalPlatformPages - 1, p + 1));
   };
 
-  // Hours / Minutes validation and focus flow
+  // Hours (00-24 strictly) / Minutes (00-59 strictly), keyboard stepping, and clean 2-digit typing
   const handleCustomHoursChange = (val) => {
-    const clean = val.replace(/\D/g, '').slice(0, 2);
-    setCustomHours(clean);
-    if (clean.length === 2 && customMinsRef.current) {
-      customMinsRef.current.focus();
-      customMinsRef.current.select();
+    stopActiveBroadcast();
+    let digits = val.replace(/\D/g, '');
+    if (digits.length > 2) {
+      digits = customHours && val.startsWith(customHours) ? digits.slice(-1) : digits.slice(0, 1);
+    }
+    if (!digits) {
+      setCustomHours('');
+      return;
+    }
+    const num = parseInt(digits, 10);
+    if (num > 24) {
+      setCustomHours('24');
+      setCustomMins('00');
+      return;
+    }
+    setCustomHours(digits);
+    if (num === 24) {
+      setCustomMins('00');
     }
   };
 
   const handleCustomHoursBlur = () => {
     if (!customHours) {
-      setCustomHours('00');
+      setCustomHours(scheduledHours || '00');
       return;
     }
     let num = parseInt(customHours, 10);
     if (isNaN(num) || num < 0) num = 0;
-    if (num > 23) num = 23;
+    if (num > 24) num = 24;
     setCustomHours(num.toString().padStart(2, '0'));
+    if (num === 24) {
+      setCustomMins('00');
+    }
   };
 
   const handleCustomMinsChange = (val) => {
-    const clean = val.replace(/\D/g, '').slice(0, 2);
-    setCustomMins(clean);
+    stopActiveBroadcast();
+    let digits = val.replace(/\D/g, '');
+    if (digits.length > 2) {
+      digits = customMins && val.startsWith(customMins) ? digits.slice(-1) : digits.slice(0, 1);
+    }
+    if (!digits) {
+      setCustomMins('');
+      return;
+    }
+    let num = parseInt(digits, 10);
+    if (num > 59) {
+      digits = '59';
+      num = 59;
+    }
+    if (parseInt(customHours, 10) === 24 && num > 0) {
+      setCustomHours('00');
+    }
+    setCustomMins(digits);
   };
 
   const handleCustomMinsBlur = () => {
     if (!customMins) {
-      setCustomMins('00');
+      setCustomMins(scheduledMins || '00');
       return;
     }
     let num = parseInt(customMins, 10);
     if (isNaN(num) || num < 0) num = 0;
     if (num > 59) num = 59;
+    if (parseInt(customHours, 10) === 24 && num > 0) {
+      setCustomHours('00');
+    }
     setCustomMins(num.toString().padStart(2, '0'));
+  };
+
+  const handleCustomHoursKeyDown = (e) => {
+    if (e.key === ':' && customMinsRef.current) {
+      e.preventDefault();
+      customMinsRef.current.focus();
+      customMinsRef.current.select();
+      return;
+    }
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    stopActiveBroadcast();
+    const current = Math.min(24, Math.max(0, parseInt(customHours, 10) || 0));
+    const next = e.key === 'ArrowUp' ? (current + 1) % 25 : (current + 24) % 25;
+    setCustomHours(next.toString().padStart(2, '0'));
+    if (next === 24) {
+      setCustomMins('00');
+    }
+  };
+
+  const handleCustomMinsKeyDown = (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    stopActiveBroadcast();
+    const rawH = Math.min(24, Math.max(0, parseInt(customHours, 10) || 0));
+    const curH = rawH === 24 ? 0 : rawH;
+    const curM = rawH === 24 ? 0 : Math.min(59, Math.max(0, parseInt(customMins, 10) || 0));
+    const total = (curH * 60 + curM + (e.key === 'ArrowUp' ? 1 : -1) + 1440) % 1440;
+    setCustomHours(Math.floor(total / 60).toString().padStart(2, '0'));
+    setCustomMins((total % 60).toString().padStart(2, '0'));
   };
 
   const isCustomModified = customHours !== scheduledHours || customMins !== scheduledMins;
 
   const handleResetCustomTime = () => {
+    stopActiveBroadcast();
     setCustomHours(scheduledHours);
     setCustomMins(scheduledMins);
   };
 
-  // Calculate live delay status between Scheduled Time and Custom Timing
+  // Calculate live delay status between Scheduled Time and Custom Timing (with 24H & next-day rollover)
   const getDelayInfo = () => {
-    const sh = parseInt(scheduledHours, 10);
-    const sm = parseInt(scheduledMins, 10);
-    const ch = parseInt(customHours, 10);
-    const cm = parseInt(customMins, 10);
-
-    if (isNaN(sh) || isNaN(sm) || isNaN(ch) || isNaN(cm)) return null;
+    const sh = Math.min(24, Math.max(0, parseInt(scheduledHours, 10) || 0));
+    const sm = Math.min(59, Math.max(0, parseInt(scheduledMins, 10) || 0));
+    const rawCh = customHours === '' ? sh : Math.min(24, Math.max(0, parseInt(customHours, 10) || 0));
+    const rawCm = customMins === '' ? sm : Math.min(59, Math.max(0, parseInt(customMins, 10) || 0));
+    const ch = rawCh;
+    const cm = rawCh === 24 ? 0 : rawCm;
 
     const sTotal = sh * 60 + sm;
     const cTotal = ch * 60 + cm;
-    const diff = cTotal - sTotal;
+    let diff = cTotal - sTotal;
+    let isNextDay = false;
 
-    if (diff === 0) return { label: 'On Time', isDelay: false };
-    if (diff > 0) return { label: `+${diff} Min Late`, isDelay: true };
-    return { label: `${Math.abs(diff)} Min Early`, isDelay: false };
+    if (diff < 0) {
+      diff += 1440; // Rollover past midnight (e.g. 22:00 -> 03:30 next morning = +5h 30m)
+      isNextDay = true;
+    }
+
+    if (diff === 0) return { label: 'On Time', isDelay: false, delayHours: 0, delayMinutes: 0 };
+
+    const delayHours = Math.floor(diff / 60);
+    const delayMinutes = diff % 60;
+    const parts = [];
+    if (delayHours > 0) parts.push(`${delayHours} ${delayHours === 1 ? 'Hr' : 'Hrs'}`);
+    if (delayMinutes > 0) parts.push(`${delayMinutes} Min`);
+    return {
+      label: `${isNextDay ? 'Next Day • ' : ''}+${parts.join(' ')} Late`,
+      isDelay: true,
+      delayHours,
+      delayMinutes,
+    };
   };
   const delayInfo = getDelayInfo();
-
-  // Operational Logic: Platform change enabled ONLY in Platform Change phase
-  const isPlatformChangeActive = selectedPhase === 'platform_change';
 
   // Close dropdowns when clicked outside
   useEffect(() => {
@@ -1390,6 +1747,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       }
       if (stationDropdownRef.current && !stationDropdownRef.current.contains(e.target)) {
         setIsStationDropdownOpen(false);
+      }
+      if (divertedDropdownRef.current && !divertedDropdownRef.current.contains(e.target)) {
+        setIsDivertedDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1512,21 +1872,33 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       </header>
 
       {/* Main Content Area */}
-      <main className={`relative z-10 flex-1 w-full flex flex-col items-center ${activeMode === 'rail' ? 'justify-start' : 'justify-start md:justify-center'} px-4 sm:px-8 md:px-10 py-6 sm:py-8 pb-16 sm:pb-24 overflow-y-auto`}>
+      <main className={`relative z-10 flex-1 w-full flex flex-col items-center ${activeMode === 'rail' ? 'justify-start pt-4 sm:pt-5 pb-16 sm:pb-24' : 'justify-start md:justify-center py-6 sm:py-8 pb-16 sm:pb-24'} px-4 sm:px-8 md:px-10 overflow-y-auto`}>
         
         {/* Dedicated Rail Console View (/console/rail) */}
         {activeMode === 'rail' ? (
-          <div className="w-full max-w-[1380px] flex flex-col gap-6">
+          <div className="w-full max-w-[1380px] flex flex-col gap-4 sm:gap-5">
+            
+            {/* Railway Station Red Dot-Matrix LED Date (Left End) & Time (Right End) Boards */}
+            <RailwayLedClock />
+
             <div className="w-full bg-black border border-zinc-800 rounded-xl p-6 sm:p-8 flex flex-col">
             
             {/* Top Header: Station Name (Left) & Announcement Type Selector (Right) */}
-            <div className="w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               
               {/* Station / Junction Selector Dropdown */}
-              <div className="relative" ref={stationDropdownRef}>
+              <div className="relative z-50" ref={stationDropdownRef}>
                 <button
                   type="button"
-                  onClick={() => setIsStationDropdownOpen(!isStationDropdownOpen)}
+                  onClick={() => {
+                    const next = !isStationDropdownOpen;
+                    setIsStationDropdownOpen(next);
+                    if (next) {
+                      setIsCategoryDropdownOpen(false);
+                      setIsTrainDropdownOpen(false);
+                      setIsDivertedDropdownOpen(false);
+                    }
+                  }}
                   className="group flex items-center gap-2.5 text-left focus:outline-none cursor-pointer select-none"
                   aria-label="Switch Station / Junction"
                   title="Click to switch Station Junction"
@@ -1554,18 +1926,18 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
                 {/* Dropdown Menu for Junctions */}
                 {isStationDropdownOpen && (
-                  <div className="absolute left-0 top-[calc(100%+8px)] w-80 sm:w-96 rounded-lg bg-black border border-white/20 shadow-2xl z-40 overflow-hidden font-sans py-1">
-                    <div className="p-2 border-b border-white/10">
+                  <div className="absolute left-0 top-[calc(100%+8px)] w-80 sm:w-96 rounded-lg bg-zinc-950 border border-white/25 shadow-[0_16px_40px_rgba(0,0,0,0.95)] z-50 overflow-hidden font-sans py-1">
+                    <div className="p-2 border-b border-white/10 bg-zinc-950">
                       <input
                         type="text"
                         placeholder="Search junction / station name or code..."
                         value={stationSearchQuery}
                         onChange={(e) => setStationSearchQuery(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-transparent border border-white/25 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/60 font-normal"
+                        className="w-full px-3 py-2 rounded-lg bg-black border border-white/25 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/60 font-normal"
                         autoFocus
                       />
                     </div>
-                    <div className="max-h-64 overflow-y-auto divide-y divide-zinc-900">
+                    <div className="max-h-64 overflow-y-auto divide-y divide-zinc-900 bg-zinc-950">
                       {filteredStations.length > 0 ? (
                         filteredStations.map((stn) => {
                           const isSelected = selectedStation.id === stn.id;
@@ -1575,7 +1947,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                               type="button"
                               onClick={() => handleSelectStation(stn)}
                               className={`w-full p-3 text-left flex items-center justify-between transition-colors cursor-pointer ${
-                                isSelected ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-900/60 text-zinc-300 hover:text-white'
+                                isSelected ? 'bg-zinc-900 text-white' : 'bg-zinc-950 hover:bg-zinc-900 text-zinc-300 hover:text-white'
                               }`}
                             >
                               <div>
@@ -1604,11 +1976,62 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 )}
               </div>
 
-              {/* Announcement Type Selector Dropdown */}
-              <div className="relative" ref={categoryDropdownRef}>
+              {/* Right Controls: Broadcast Priority + Announcement Type Selector */}
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                {/* Broadcast Priority Toggle (Normal vs High Urgent Override) */}
+                <div
+                  className="h-10 sm:h-11 p-1 rounded-lg bg-black border border-white/25 inline-flex items-center gap-1 select-none"
+                  role="group"
+                  aria-label="Broadcast Priority"
+                  title="Broadcast Priority: Normal vs High (Urgent Attention)"
+                >
+                  <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 pl-2 pr-1">
+                    Priority
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopActiveBroadcast();
+                      setBroadcastPriority('normal');
+                    }}
+                    className={`h-full px-3 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      broadcastPriority === 'normal'
+                        ? 'bg-white text-black font-semibold'
+                        : 'bg-transparent text-zinc-400 hover:text-white font-normal'
+                    }`}
+                  >
+                    <span>Normal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopActiveBroadcast();
+                      setBroadcastPriority('high');
+                    }}
+                    className={`h-full px-3 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      broadcastPriority === 'high'
+                        ? 'bg-red-600 text-white font-semibold'
+                        : 'bg-transparent text-zinc-400 hover:text-white font-normal'
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${broadcastPriority === 'high' ? 'bg-white' : 'bg-red-500/80'}`} />
+                    <span>High</span>
+                  </button>
+                </div>
+
+                {/* Announcement Type Selector Dropdown */}
+                <div className="relative z-50" ref={categoryDropdownRef}>
                 <button
                   type="button"
-                  onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
+                  onClick={() => {
+                    const next = !isCategoryDropdownOpen;
+                    setIsCategoryDropdownOpen(next);
+                    if (next) {
+                      setIsStationDropdownOpen(false);
+                      setIsTrainDropdownOpen(false);
+                      setIsDivertedDropdownOpen(false);
+                    }
+                  }}
                   className="h-10 sm:h-11 px-3.5 rounded-lg bg-transparent border border-white/25 hover:border-white/50 text-xs sm:text-[13px] font-sans text-white flex items-center gap-2.5 transition-colors cursor-pointer select-none"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0" />
@@ -1630,7 +2053,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
                 {/* Dropdown Menu */}
                 {isCategoryDropdownOpen && (
-                  <div className="absolute right-0 top-[calc(100%+6px)] w-76 sm:w-80 rounded-lg bg-black border border-white/20 shadow-2xl z-40 overflow-hidden font-sans py-1">
+                  <div className="absolute right-0 top-[calc(100%+6px)] w-76 sm:w-80 rounded-lg bg-zinc-950 border border-white/25 shadow-[0_16px_40px_rgba(0,0,0,0.95)] z-50 overflow-hidden font-sans py-1">
                     {ANNOUNCEMENT_CATEGORIES.map((cat) => {
                       const isSelected = selectedCategory === cat.id;
                       return (
@@ -1647,7 +2070,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             setIsCategoryDropdownOpen(false);
                           }}
                           className={`w-full px-3.5 py-3 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
-                            isSelected ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-900/60 text-zinc-400 hover:text-white'
+                            isSelected ? 'bg-zinc-900 text-white' : 'bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-white'
                           }`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${isSelected ? 'bg-white' : 'bg-transparent border border-zinc-600'}`} />
@@ -1660,6 +2083,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     })}
                   </div>
                 )}
+                </div>
               </div>
             </div>
 
@@ -1670,7 +2094,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6 sm:gap-y-7 items-start">
               
               {/* Row 1 - Column 1: Train Selection Input */}
-              <div className="relative z-20 w-full" ref={dropdownRef}>
+              <div className="relative z-30 w-full" ref={dropdownRef}>
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
                   <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
                     Select Train
@@ -1865,10 +2289,15 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                                 : 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal'
                             }`}
                           >
-                            {phase.label === 'Platform Change' ? (
+                            {phase.id === 'platform_change' ? (
                               <>
                                 <span className="hidden sm:inline">Platform Change</span>
                                 <span className="sm:hidden">PF Change</span>
+                              </>
+                            ) : phase.id === 'delayed' ? (
+                              <>
+                                <span className="hidden sm:inline">Delayed / On Time</span>
+                                <span className="sm:hidden">Delay/OnTime</span>
                               </>
                             ) : (
                               phase.label
@@ -1884,9 +2313,20 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
               {/* Row 2 - Column 1: Assigned Platform (Dynamic based on selected Junction, Max 24) */}
               <div className="w-full">
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                    Assigned Platform
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                      Assigned Platform
+                    </label>
+                    {isPlatformChangeActive && (
+                      <span className={`text-[10px] font-sans font-medium px-2 py-0.5 rounded border ${
+                        isPlatformChangePending
+                          ? 'text-amber-300 border-amber-400/40 bg-amber-500/10'
+                          : 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10'
+                      }`}>
+                        {isPlatformChangePending ? `Change from ${assignedPlatform}` : `${assignedPlatform} → ${selectedPlatform}`}
+                      </span>
+                    )}
+                  </div>
 
                   {/* Navigation Controls (< >) - Only shown if more than 1 page (> 8 platforms) */}
                   {totalPlatformPages > 1 && (
@@ -1951,23 +2391,25 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                       <div key={pageIdx} className="w-full shrink-0 grid grid-cols-8 gap-1.5 sm:gap-2">
                         {currentPlatforms.slice(pageIdx * 8, pageIdx * 8 + 8).map((pf) => {
                           const isSelected = selectedPlatform === pf;
+                          const isOriginalPfInChange = isPlatformChangeActive && pf === assignedPlatform;
 
                           return (
                             <button
                               key={pf}
                               type="button"
+                              disabled={isPlatformChangeActive && isOriginalPfInChange}
                               onClick={() => {
-                                if (!isPlatformChangeActive) return;
-                                if (railwayPlayerRef.current) {
-                                  railwayPlayerRef.current.stop();
-                                }
-                                setIsBroadcastingActive(false);
-                                setBroadcastProgress({ activeLang: null, langProgress: {} });
+                                if (!isPlatformChangeActive || isOriginalPfInChange) return;
+                                stopActiveBroadcast();
                                 setSelectedPlatform(pf);
                               }}
                               className={`h-11 w-full rounded-lg text-xs font-sans whitespace-nowrap transition-colors select-none flex items-center justify-center ${
                                 isSelected
-                                  ? 'bg-white text-black font-semibold border border-white shadow-sm'
+                                  ? isPlatformChangePending
+                                    ? 'bg-transparent border border-dashed border-amber-400/70 text-amber-300 font-semibold cursor-default'
+                                    : 'bg-white text-black font-semibold border border-white shadow-sm'
+                                  : isOriginalPfInChange
+                                  ? 'bg-transparent border border-white/10 text-zinc-600 font-normal cursor-not-allowed'
                                   : isPlatformChangeActive
                                   ? 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal cursor-pointer'
                                   : 'bg-transparent border border-white/20 text-zinc-400 font-normal cursor-default'
@@ -2035,24 +2477,34 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                           <input
                             type="text"
                             inputMode="numeric"
-                            maxLength={2}
                             value={customHours}
                             onFocus={(e) => e.target.select()}
+                            onMouseUp={(e) => {
+                              if (e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+                                e.currentTarget.select();
+                              }
+                            }}
                             onChange={(e) => handleCustomHoursChange(e.target.value)}
+                            onKeyDown={handleCustomHoursKeyDown}
                             onBlur={handleCustomHoursBlur}
                             placeholder="00"
                             className="w-8 h-7 text-center rounded bg-transparent hover:bg-white/5 focus:bg-white/10 border border-white/20 focus:border-white text-xs sm:text-[13px] font-sans font-medium text-white focus:outline-none transition-colors"
-                            title="Custom Hours (00-23)"
+                            title="Custom Hours (00-24)"
                           />
                           <span className="text-zinc-400 font-semibold text-xs px-2 select-none">:</span>
                           <input
                             ref={customMinsRef}
                             type="text"
                             inputMode="numeric"
-                            maxLength={2}
                             value={customMins}
                             onFocus={(e) => e.target.select()}
+                            onMouseUp={(e) => {
+                              if (e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+                                e.currentTarget.select();
+                              }
+                            }}
                             onChange={(e) => handleCustomMinsChange(e.target.value)}
+                            onKeyDown={handleCustomMinsKeyDown}
                             onBlur={handleCustomMinsBlur}
                             placeholder="00"
                             className="w-8 h-7 text-center rounded bg-transparent hover:bg-white/5 focus:bg-white/10 border border-white/20 focus:border-white text-xs sm:text-[13px] font-sans font-medium text-white focus:outline-none transition-colors"
@@ -2163,20 +2615,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 </div>
               </div>
 
-              {/* Row 4: Train Movement Announcements -> Full-Width Via Route (Only ON for Arrival, Halting, Diverted when via stations exist) */}
-              {isViaInputVisible && (
+              {/* Row 4: Train Movement Announcements -> Regular Via Route (Arrival / Halting) */}
+              {isRegularViaVisible && (
                 <div className="col-span-1 lg:col-span-2 w-full animate-fadeIn">
                   <div className="flex items-center justify-between mb-2 select-none font-sans">
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                        Via Route
-                      </label>
-                      {isDiverted && (
-                        <span className="text-[10px] font-medium text-white px-2 py-0.5 rounded bg-zinc-900 border border-white/30 tracking-tight">
-                          Diverted Route
-                        </span>
-                      )}
-                    </div>
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                      Via Route
+                    </label>
                     <span className="text-[11px] font-sans font-medium text-zinc-500">
                       {activeViaStations.length} Stations
                     </span>
@@ -2192,16 +2637,212 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     {activeViaStations.map((stn) => (
                       <div
                         key={stn}
-                        className={`h-11 px-3.5 rounded-lg bg-transparent border text-xs font-sans shrink-0 flex items-center select-none transition-colors ${
-                          isDiverted
-                            ? 'border-white/35 text-white hover:border-white/60'
-                            : 'border-white/20 hover:border-white/40 text-zinc-300'
-                        }`}
+                        className="h-11 px-3.5 rounded-lg bg-transparent border border-white/20 hover:border-white/40 text-zinc-300 text-xs font-sans shrink-0 flex items-center select-none transition-colors"
                       >
                         <span className="text-white font-medium">{stn}</span>
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* Row 4: Diverted Phase -> Dual Inputs (Regular Route Skip [x] + Diverted Via Stations Dropdown) */}
+              {isDivertedPanelVisible && (
+                <div className="col-span-1 lg:col-span-2 w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-5 relative z-20">
+                  
+                  {/* Left: Regular Default Route (Click × to Skip / Cut Blocked Stations) */}
+                  <div className="w-full">
+                    <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                          Default Route (Regular Via)
+                        </label>
+                        {skippedViaStations.length > 0 && (
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border text-red-300 border-red-500/35 bg-red-500/10">
+                            {skippedViaStations.length} Skipped
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-sans font-medium text-zinc-500">
+                        Click × to skip
+                      </span>
+                    </div>
+
+                    <div 
+                      onWheel={(e) => {
+                        if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
+                      }}
+                      className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar scroll-smooth h-11 w-full"
+                    >
+                      {regularViaStations.length > 0 ? (
+                        regularViaStations.map((stn) => {
+                          const isSkipped = skippedViaStations.includes(stn);
+                          return (
+                            <button
+                              key={stn}
+                              type="button"
+                              onClick={() => handleToggleSkipRegularVia(stn)}
+                              title={isSkipped ? 'Click to restore regular station' : 'Click to mark station as blocked / skipped'}
+                              className={`h-11 px-3 rounded-lg border text-xs font-sans shrink-0 flex items-center gap-2 select-none transition-colors cursor-pointer ${
+                                isSkipped
+                                  ? 'bg-red-500/10 border-red-500/35 text-zinc-400 hover:border-red-400/60'
+                                  : 'bg-transparent border-white/25 hover:border-white/50 text-white'
+                              }`}
+                            >
+                              <span className={isSkipped ? 'line-through text-zinc-500' : 'text-white font-medium'}>
+                                {stn}
+                              </span>
+                              <span className={`text-xs font-bold leading-none ${isSkipped ? 'text-zinc-400' : 'text-zinc-400 hover:text-red-400'}`}>
+                                {isSkipped ? '↺' : '×'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div className="h-11 w-full px-3.5 rounded-lg border border-white/15 flex items-center text-xs text-zinc-500 font-sans">
+                          Direct route — no regular intermediate via stations
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Add Diverted Stations (New Alternate Route Dropdown + Selected Chips) */}
+                  <div className="w-full relative z-40" ref={divertedDropdownRef}>
+                    <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                          Diverted Via Stations (New Route)
+                        </label>
+                        {isDivertedSelectionPending ? (
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border text-amber-300 border-amber-400/40 bg-amber-500/10">
+                            Skip or Add Stations
+                          </span>
+                        ) : divertedAddedStations.length > 0 ? (
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border text-emerald-300 border-emerald-400/40 bg-emerald-500/10">
+                            {divertedAddedStations.length} Added
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border text-sky-300 border-sky-400/40 bg-sky-500/10">
+                            {remainingRegularVia.length} Active Route
+                          </span>
+                        )}
+                      </div>
+                      {divertedAddedStations.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopActiveBroadcast();
+                            setDivertedAddedStations([]);
+                          }}
+                          className="text-[11px] font-sans font-medium text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                        >
+                          Clear All
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 w-full">
+                      {/* Multi-Select Searchable Dropdown Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => setIsDivertedDropdownOpen((open) => !open)}
+                        className="h-11 px-3.5 rounded-lg bg-transparent border border-white/25 hover:border-white/50 text-left flex items-center justify-between gap-2 text-xs font-sans shrink-0 transition-colors cursor-pointer select-none"
+                      >
+                        <span className="text-white font-medium whitespace-nowrap">+ Add Diverted Stations</span>
+                        <svg 
+                          className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform duration-200 ${isDivertedDropdownOpen ? 'rotate-180 text-white' : ''}`} 
+                          viewBox="0 0 24 24" 
+                          fill="none" 
+                          stroke="currentColor" 
+                          strokeWidth="2" 
+                          strokeLinecap="round" 
+                          strokeLinejoin="round"
+                        >
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+
+                      {/* Horizontal Scrollable Added Alternate Stations */}
+                      <div 
+                        onWheel={(e) => {
+                          if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
+                        }}
+                        className="flex-1 flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar scroll-smooth h-11 min-w-0"
+                      >
+                        {divertedAddedStations.length > 0 ? (
+                          divertedAddedStations.map((stnObj) => (
+                            <button
+                              key={stnObj.code}
+                              type="button"
+                              onClick={() => handleRemoveDivertedStation(stnObj.code)}
+                              title="Click to remove from diverted route"
+                              className="h-11 px-3 rounded-lg bg-white text-black border border-white text-xs font-semibold font-sans shrink-0 flex items-center gap-2 select-none transition-colors hover:bg-zinc-200 cursor-pointer"
+                            >
+                              <span>{stnObj.name} ({stnObj.code})</span>
+                              <span className="text-xs font-bold text-zinc-600 leading-none">×</span>
+                            </button>
+                          ))
+                        ) : (
+                          <div className="h-11 flex items-center text-xs text-zinc-500 font-sans truncate">
+                            {skippedViaStations.length > 0 && remainingRegularVia.length > 0
+                              ? `Using remaining: ${remainingRegularVia.map((s) => s.split(' (')[0]).join(', ')}`
+                              : 'Pick alternate stations (e.g. Vijayawada, Bhopal)'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dropdown Menu (High z-50 above Station Display Board) */}
+                    {isDivertedDropdownOpen && (
+                      <div className="absolute left-0 top-[calc(100%+6px)] w-full sm:w-80 rounded-lg bg-black border border-white/25 shadow-2xl z-50 overflow-hidden font-sans">
+                        <div className="p-2 border-b border-white/10">
+                          <input
+                            type="text"
+                            placeholder="Search alternate station or code..."
+                            value={divertedSearchQuery}
+                            onChange={(e) => setDivertedSearchQuery(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg bg-transparent border border-white/25 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/60 font-normal"
+                            autoFocus
+                          />
+                        </div>
+                        <div className="max-h-56 overflow-y-auto divide-y divide-zinc-900">
+                          {DIVERSION_STATION_OPTIONS.filter(
+                            (st) =>
+                              st.name.toLowerCase().includes(divertedSearchQuery.toLowerCase()) ||
+                              st.code.toLowerCase().includes(divertedSearchQuery.toLowerCase())
+                          ).map((st) => {
+                            const isAdded = divertedAddedStations.some((item) => item.code === st.code);
+                            return (
+                              <button
+                                key={st.code}
+                                type="button"
+                                onClick={() =>
+                                  isAdded
+                                    ? handleRemoveDivertedStation(st.code)
+                                    : handleAddDivertedStation(st)
+                                }
+                                className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between transition-colors cursor-pointer ${
+                                  isAdded ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-900/60 text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                <span className="text-xs font-medium">
+                                  {st.name} <span className="text-zinc-500 font-normal">({st.code})</span>
+                                </span>
+                                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                                  isAdded
+                                    ? 'bg-white text-black border-white'
+                                    : 'border-white/20 text-zinc-400'
+                                }`}>
+                                  {isAdded ? 'Added ✓' : '+ Add'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                 </div>
               )}
 
@@ -2250,7 +2891,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             </div>
 
             {/* Full-Width Station Display Board (PIDS Passenger Announcement Scripts) */}
-            <div className="w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col gap-2.5 select-none animate-fadeIn">
+            <div className="relative z-10 w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col gap-2.5 select-none animate-fadeIn">
               <div className="h-6 flex items-center justify-between mb-1 select-none font-sans">
                 <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
                   Station Display Board
@@ -2265,10 +2906,15 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   const text = generateAnnouncementText(langCode, {
                     train: selectedTrain,
                     platform: selectedPlatform,
+                    oldPlatform: selectedTrain?.platform || 'PF 1',
                     phase: selectedPhase,
                     viaStations: activeViaStations,
+                    skippedStations: isDiverted ? skippedViaStations : [],
                     scheduledHours: customHours || scheduledHours || '06',
                     scheduledMins: customMins || scheduledMins || '45',
+                    delayHours: delayInfo?.delayHours || 0,
+                    delayMinutes: delayInfo?.delayMinutes || 0,
+                    isUrgent: broadcastPriority === 'high',
                   });
 
                   const fontClass =
@@ -2300,18 +2946,36 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             {/* Bottom Action Bar: SaaS Level (Status Left, Primary Button Right) */}
             <div className="w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 select-none">
               
-              {/* Left: Audio System Status (Clean Curved Font, No Green Dot) */}
-              <div className="flex items-center">
+              {/* Left: Audio System Status */}
+              <div className="flex items-center gap-3">
                 <span className="text-sm sm:text-[15px] font-outfit text-zinc-300 font-medium tracking-wide">
                   {selectedStation.name.replace(' Junction', '')} P.A. Online
                 </span>
+                {broadcastPriority === 'high' && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600/15 border border-red-500/40 text-[11px] font-sans font-semibold text-red-400 uppercase tracking-wider">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                    High Priority
+                  </span>
+                )}
               </div>
 
               {/* Right: Sharp High-Contrast Primary Button [ 🎙️ Start Announcement / Stop Announcement ] */}
               <button
                 type="button"
+                disabled={!isBroadcastingActive && isBroadcastBlocked}
                 onClick={handleStartAnnouncement}
-                className="w-full sm:w-auto px-8 h-11 rounded-lg bg-white hover:bg-zinc-200 text-black font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none cursor-pointer shadow-sm"
+                title={
+                  isPlatformChangePending
+                    ? `Select a different platform from ${assignedPlatform} to start announcement`
+                    : isDivertedSelectionPending
+                    ? 'Add at least 1 diverted alternate station to start announcement'
+                    : undefined
+                }
+                className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
+                  !isBroadcastingActive && isBroadcastBlocked
+                    ? 'bg-zinc-900 border border-zinc-700/80 text-zinc-500 cursor-not-allowed'
+                    : 'bg-white hover:bg-zinc-200 text-black cursor-pointer'
+                }`}
               >
                 {isBroadcastingActive ? (
                   <>
@@ -2322,6 +2986,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     </svg>
                     <span>Stop Announcement</span>
                   </>
+                ) : isPlatformChangePending ? (
+                  <span>Select New Platform</span>
+                ) : isDivertedSelectionPending ? (
+                  <span>Add Diverted Route</span>
                 ) : (
                   <>
                     <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

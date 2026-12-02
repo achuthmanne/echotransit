@@ -93,8 +93,10 @@ export function buildRailwayAudioSequence({
   fromStation = 'hyderabad',
   toStation = 'new_delhi',
   viaStations = [],
+  skippedStations = [],
   platform = '4',
-  status = 'arriving', // 'approaching' | 'arriving' | 'arrived' | 'ready_to_leave' | 'running_late' | 'cancelled'
+  oldPlatform = '1',
+  status = 'arriving', // 'approaching' | 'arriving' | 'arrived' | 'ready_to_leave' | 'running_late' | 'cancelled' | 'platform_change'
   isUrgent = false,
   delayHours = 0,
   delayMinutes = 15,
@@ -103,7 +105,8 @@ export function buildRailwayAudioSequence({
 } = {}) {
   const sequence = [];
   const digits = String(trainNumber).replace(/\D/g, '').split('');
-  const platNum = parseInt(platform, 10) || 1;
+  const platNum = Math.min(24, Math.max(1, parseInt(platform, 10) || 1));
+  const oldPlatNum = Math.min(24, Math.max(1, parseInt(oldPlatform, 10) || 1));
 
   if (language === 'english') {
     // 1. Attention Please / Urgent Notice
@@ -126,20 +129,20 @@ export function buildRailwayAudioSequence({
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
 
-    // 5. From Station ("from Hyderabad")
-    if (fromStation) {
+    // 5. From Station ("from Hyderabad") — omitted in Running Late / Platform Change / Diverted phases
+    if (fromStation && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push('/audio_assets/phrases/from.mp3');
       sequence.push(`/audio_assets/stations/${fromStation}.mp3`);
     }
 
     // 6. To Station ("to New Delhi")
-    if (toStation && status !== 'terminated') {
+    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push('/audio_assets/phrases/to.mp3');
       sequence.push(`/audio_assets/stations/${toStation}.mp3`);
     }
 
     // 6.1 Via Stations ("via Secunderabad, Bhopal, and Hazrat Nizamuddin")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated') {
+    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       sequence.push('/audio_assets/phrases/via.mp3');
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
@@ -157,9 +160,9 @@ export function buildRailwayAudioSequence({
       sequence.push('/audio_assets/phrases/has_arrived_on_platform.mp3');
       sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
     } else if (status === 'terminated') {
+      sequence.push('/audio_assets/phrases/terminates_here.mp3');
       sequence.push('/audio_assets/phrases/has_arrived_on_platform.mp3');
       sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
-      sequence.push('/audio_assets/phrases/terminates_here.mp3');
     } else if (status === 'halting') {
       // Halting scheduled departure time ("scheduled to depart at 6 45")
       sequence.push('/audio_assets/phrases/scheduled_to_depart_at.mp3');
@@ -182,23 +185,57 @@ export function buildRailwayAudioSequence({
       sequence.push('/audio_assets/phrases/ready_to_leave_platform.mp3');
       sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
     } else if (status === 'running_late') {
-      sequence.push('/audio_assets/phrases/running_late_by.mp3');
-      if (delayHours > 0) {
-        sequence.push(`/audio_assets/numbers_en/${delayHours}.mp3`);
-        sequence.push(`/audio_assets/phrases/${delayHours === 1 ? 'hour' : 'hours'}.mp3`);
-        if (delayMinutes > 0) sequence.push('/audio_assets/phrases/and.mp3');
+      if (delayHours === 0 && delayMinutes === 0) {
+        sequence.push('/audio_assets/phrases/running_on_right_time.mp3');
+      } else {
+        sequence.push('/audio_assets/phrases/running_late_by.mp3');
+        if (delayHours > 0) {
+          sequence.push(`/audio_assets/numbers_en/${delayHours}.mp3`);
+          sequence.push(`/audio_assets/phrases/${delayHours === 1 ? 'hour' : 'hours'}.mp3`);
+          if (delayMinutes > 0) sequence.push('/audio_assets/phrases/and.mp3');
+        }
+        if (delayMinutes > 0) {
+          sequence.push(`/audio_assets/numbers_en/${delayMinutes}.mp3`);
+          sequence.push(`/audio_assets/phrases/${delayMinutes === 1 ? 'minute' : 'minutes'}.mp3`);
+        }
+        sequence.push('/audio_assets/phrases/inconvenience_regretted.mp3');
       }
-      if (delayMinutes > 0) {
-        sequence.push(`/audio_assets/numbers_en/${delayMinutes}.mp3`);
-        sequence.push(`/audio_assets/phrases/${delayMinutes === 1 ? 'minute' : 'minutes'}.mp3`);
+    } else if (status === 'platform_change') {
+      sequence.push('/audio_assets/phrases/scheduled_to_arrive_on_platform.mp3');
+      sequence.push(`/audio_assets/numbers_en/${oldPlatNum}.mp3`);
+      sequence.push('/audio_assets/phrases/will_now_arrive_on_platform.mp3');
+      sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
+      sequence.push('/audio_assets/phrases/note_the_change.mp3');
+      sequence.push('/audio_assets/phrases/inconvenience_regretted.mp3');
+    } else if (status === 'diverted') {
+      if (viaStations && viaStations.length > 0) {
+        sequence.push('/audio_assets/phrases/diverted_via.mp3');
+        viaStations.forEach((vKey, idx) => {
+          if (idx === viaStations.length - 1 && viaStations.length > 1) {
+            sequence.push('/audio_assets/phrases/and.mp3');
+          }
+          sequence.push(`/audio_assets/stations/${vKey}.mp3`);
+        });
       }
+      if (skippedStations && skippedStations.length > 0) {
+        sequence.push('/audio_assets/phrases/and_will_not_touch.mp3');
+        skippedStations.forEach((sKey, idx) => {
+          if (idx === skippedStations.length - 1 && skippedStations.length > 1) {
+            sequence.push('/audio_assets/phrases/and.mp3');
+          }
+          sequence.push(`/audio_assets/stations/${sKey}.mp3`);
+        });
+      }
+      sequence.push('/audio_assets/phrases/inconvenience_regretted.mp3');
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases/has_been_cancelled.mp3');
       sequence.push('/audio_assets/phrases/inconvenience_regretted.mp3');
     }
 
-    // 8. Thank you ("Thank you.")
-    sequence.push('/audio_assets/phrases/thank_you.mp3');
+    // 8. Thank you ("Thank you.") — omitted in Platform Change phase (ends with regret notice)
+    if (status !== 'platform_change') {
+      sequence.push('/audio_assets/phrases/thank_you.mp3');
+    }
 
   } else if (language === 'hindi') {
     // 1. Yatrigan kripya dhyan dein / Aavashyak Soochna
@@ -221,14 +258,14 @@ export function buildRailwayAudioSequence({
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
 
-    // 5. From Station ("हैदराबाद से चलकर")
-    if (fromStation) {
+    // 5. From Station ("हैदराबाद से चलकर") — omitted in Terminated / Running Late / Platform Change / Diverted
+    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_hi/se_chalkar.mp3');
     }
 
     // 5.1 Via Stations ("सिकंदराबाद, भोपाल और हज़रत निज़ामुद्दीन के रास्ते")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated') {
+    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_hi/aur.mp3');
@@ -239,7 +276,7 @@ export function buildRailwayAudioSequence({
     }
 
     // 6. To Station ("नई दिल्ली को जाने वाली")
-    if (toStation && status !== 'terminated') {
+    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       const destFile = toStation === 'new_delhi' ? 'nai_dilli' : toStation;
       sequence.push(`/audio_assets/stations_hi_ml/${destFile}.mp3`);
       sequence.push('/audio_assets/phrases_hi/ko_jaane_wali.mp3');
@@ -268,11 +305,11 @@ export function buildRailwayAudioSequence({
       if (mNum > 0) {
         sequence.push('/audio_assets/phrases_hi/bajkar.mp3');
         sequence.push(`/audio_assets/numbers_hi/${mNum}.mp3`);
-        sequence.push('/audio_assets/phrases_hi/at.mp3');
+        sequence.push('/audio_assets/phrases_hi/minute_par.mp3');
       } else {
         sequence.push('/audio_assets/phrases_hi/baje.mp3');
       }
-      sequence.push('/audio_assets/phrases_hi/se_prasthan_karegi.mp3');
+      sequence.push('/audio_assets/phrases_hi/prasthan_karegi.mp3');
 
       // Followed by platform arrival: "प्लेटफार्म संख्या 1 पर आ चुकी है"
       sequence.push('/audio_assets/phrases_hi/platform_sankhya_core.mp3');
@@ -283,23 +320,61 @@ export function buildRailwayAudioSequence({
       sequence.push(`/audio_assets/numbers_hi/${platNum}.mp3`);
       sequence.push('/audio_assets/phrases_hi/se_prasthan_karne_ke_liye_taiyar_hai.mp3');
     } else if (status === 'running_late') {
-      sequence.push('/audio_assets/phrases_hi/apne_nirdharit_samay_se.mp3');
-      if (delayHours > 0) {
-        sequence.push(`/audio_assets/numbers_hi/${delayHours}.mp3`);
-        sequence.push(`/audio_assets/phrases_hi/${delayHours === 1 ? 'ghanta' : 'ghante'}.mp3`);
-        if (delayMinutes > 0) sequence.push('/audio_assets/phrases_hi/aur.mp3');
+      if (delayHours === 0 && delayMinutes === 0) {
+        sequence.push('/audio_assets/phrases_hi/apne_nirdharit_samay_par_chal_rahi_hai.mp3');
+      } else {
+        sequence.push('/audio_assets/phrases_hi/apne_nirdharit_samay_se.mp3');
+        if (delayHours > 0) {
+          sequence.push(`/audio_assets/numbers_hi/${delayHours}.mp3`);
+          sequence.push(`/audio_assets/phrases_hi/${delayHours === 1 ? 'ghanta' : 'ghante'}.mp3`);
+        }
+        if (delayMinutes > 0) {
+          sequence.push(`/audio_assets/numbers_hi/${delayMinutes}.mp3`);
+          sequence.push('/audio_assets/phrases_hi/minute_ki_deri_se_chal_rahi_hai.mp3');
+        } else if (delayHours > 0) {
+          sequence.push('/audio_assets/phrases_hi/ki_deri_se_chal_rahi_hai.mp3');
+        }
+        sequence.push('/audio_assets/phrases_hi/huyi_asuvidha_ke_liye_humein_khed_hai.mp3');
       }
-      if (delayMinutes > 0) {
-        sequence.push(`/audio_assets/numbers_hi/${delayMinutes}.mp3`);
-        sequence.push('/audio_assets/phrases_hi/minute_ki_deri_se_chal_rahi_hai.mp3');
+    } else if (status === 'platform_change') {
+      sequence.push('/audio_assets/phrases_hi/platform_sankhya_core.mp3');
+      sequence.push(`/audio_assets/numbers_hi/${oldPlatNum}.mp3`);
+      sequence.push('/audio_assets/phrases_hi/par_aane_wali_thi.mp3');
+      sequence.push('/audio_assets/phrases_hi/ab_platform_sankhya.mp3');
+      sequence.push(`/audio_assets/numbers_hi/${platNum}.mp3`);
+      sequence.push('/audio_assets/phrases_hi/par_aayegi.mp3');
+      sequence.push('/audio_assets/phrases_hi/yatri_kripya_is_parivartan_par_dhyan_dein.mp3');
+      sequence.push('/audio_assets/phrases_hi/huyi_asuvidha_ke_liye_humein_khed_hai.mp3');
+    } else if (status === 'diverted') {
+      if (viaStations && viaStations.length > 0) {
+        viaStations.forEach((vKey, idx) => {
+          if (idx === viaStations.length - 1 && viaStations.length > 1) {
+            sequence.push('/audio_assets/phrases_hi/aur.mp3');
+          }
+          sequence.push(`/audio_assets/stations_hi_ml/${vKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_hi/ke_raaste_parivartit_ki_gayi_hai.mp3');
       }
+      if (skippedStations && skippedStations.length > 0) {
+        sequence.push('/audio_assets/phrases_hi/aur.mp3');
+        skippedStations.forEach((sKey, idx) => {
+          if (idx === skippedStations.length - 1 && skippedStations.length > 1) {
+            sequence.push('/audio_assets/phrases_hi/aur.mp3');
+          }
+          sequence.push(`/audio_assets/stations_hi_ml/${sKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_hi/hokar_nahin_jaayegi.mp3');
+      }
+      sequence.push('/audio_assets/phrases_hi/huyi_asuvidha_ke_liye_humein_khed_hai.mp3');
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_hi/radd_kar_di_gayi_hai.mp3');
       sequence.push('/audio_assets/phrases_hi/huyi_asuvidha_ke_liye_humein_khed_hai.mp3');
     }
 
-    // 8. Dhanyawaad ("धन्यवाद।")
-    sequence.push('/audio_assets/phrases_hi/dhanyawaad.mp3');
+    // 8. Dhanyawaad ("धन्यवाद।") — omitted in Platform Change
+    if (status !== 'platform_change') {
+      sequence.push('/audio_assets/phrases_hi/dhanyawaad.mp3');
+    }
 
   } else if (language === 'telugu') {
     // 1. Attention: Prayaanikulaku vignapthi / Atyavasara Gamanika
@@ -320,14 +395,14 @@ export function buildRailwayAudioSequence({
     // 4. Train Name ("తెలంగాణ ఎక్స్‌ప్రెస్")
     sequence.push(`/audio_assets/trains_te/${trainKey}.mp3`);
 
-    // 5. From Station ("హైదరాబాద్ నుండి")
-    if (fromStation) {
+    // 5. From Station ("హైదరాబాద్ నుండి") — omitted in Terminated / Running Late / Platform Change / Diverted
+    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_te/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_te/nundi.mp3');
     }
 
     // 5.1 Via Stations ("సికింద్రాబాద్, భోపాల్ మరియు హజ్రత్ నిజాముద్దీన్ మీదుగా")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated') {
+    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_te/mariyu.mp3');
@@ -338,7 +413,7 @@ export function buildRailwayAudioSequence({
     }
 
     // 6. To Station ("న్యూఢిల్లీ వరకు వెళ్ళునది")
-    if (toStation && status !== 'terminated') {
+    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_te/${toStation}.mp3`);
       sequence.push('/audio_assets/phrases_te/varaku.mp3');
       sequence.push('/audio_assets/phrases_te/vellunadi.mp3');
@@ -382,21 +457,66 @@ export function buildRailwayAudioSequence({
       sequence.push(`/audio_assets/platforms_te/${safePlat}.mp3`);
       sequence.push('/audio_assets/phrases_te/number_platform_nundi_bayaluderutaku_siddhanga_unnadi.mp3');
     } else if (status === 'running_late') {
-      if (delayHours > 0) {
-        sequence.push(`/audio_assets/numbers_te/${delayHours}.mp3`);
-        sequence.push('/audio_assets/phrases_te/gantala.mp3');
+      if (delayHours === 0 && delayMinutes === 0) {
+        sequence.push('/audio_assets/phrases_te/tana_nirneetha_samayaaniki_nadustunnadi.mp3');
+      } else {
+        if (delayHours > 0) {
+          if (delayHours === 1) {
+            sequence.push('/audio_assets/phrases_te/oka.mp3');
+            sequence.push('/audio_assets/phrases_te/ganta.mp3');
+          } else {
+            sequence.push(`/audio_assets/numbers_te/${delayHours}.mp3`);
+            sequence.push(`/audio_assets/phrases_te/${delayMinutes > 0 ? 'gantala' : 'gantalu'}.mp3`);
+          }
+        }
+        if (delayMinutes > 0) {
+          sequence.push(`/audio_assets/numbers_te/${delayMinutes}.mp3`);
+          sequence.push('/audio_assets/phrases_te/nimishaalu_aalasyanga_nadustunnadi.mp3');
+        } else if (delayHours > 0) {
+          sequence.push('/audio_assets/phrases_te/aalasyanga_nadustunnadi.mp3');
+        }
+        sequence.push('/audio_assets/phrases_te/prayaanikulaku_kaligina_asaukaryaaniki_chintistunnamu.mp3');
       }
-      if (delayMinutes > 0) {
-        sequence.push(`/audio_assets/numbers_te/${delayMinutes}.mp3`);
-        sequence.push('/audio_assets/phrases_te/nimishaalu_aalasyanga_nadustunnadi.mp3');
+    } else if (status === 'platform_change') {
+      const safeOldPlat = Math.min(24, Math.max(1, oldPlatNum));
+      const safeNewPlat = Math.min(24, Math.max(1, platNum));
+      sequence.push(`/audio_assets/platforms_te/${safeOldPlat}.mp3`);
+      sequence.push('/audio_assets/phrases_te/number_platform_paiki_raavalasinadi.mp3');
+      sequence.push('/audio_assets/phrases_te/ikapai.mp3');
+      sequence.push(`/audio_assets/platforms_te/${safeNewPlat}.mp3`);
+      sequence.push('/audio_assets/phrases_te/number_platform_paiki_vachunu.mp3');
+      sequence.push('/audio_assets/phrases_te/prayaanikulu_ee_maarpunu_gamaninchagalaru.mp3');
+      sequence.push('/audio_assets/phrases_te/prayaanikulaku_kaligina_asaukaryaaniki_chintistunnamu.mp3');
+    } else if (status === 'diverted') {
+      if (viaStations && viaStations.length > 0) {
+        viaStations.forEach((vKey, idx) => {
+          if (idx === viaStations.length - 1 && viaStations.length > 1) {
+            sequence.push('/audio_assets/phrases_te/mariyu.mp3');
+          }
+          sequence.push(`/audio_assets/stations_te/${vKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_te/meeduga_daari_mallinchabadinadi.mp3');
       }
+      if (skippedStations && skippedStations.length > 0) {
+        sequence.push('/audio_assets/phrases_te/mariyu.mp3');
+        skippedStations.forEach((sKey, idx) => {
+          if (idx === skippedStations.length - 1 && skippedStations.length > 1) {
+            sequence.push('/audio_assets/phrases_te/mariyu.mp3');
+          }
+          sequence.push(`/audio_assets/stations_te/${sKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_te/meeduga_velladu.mp3');
+      }
+      sequence.push('/audio_assets/phrases_te/prayaanikulaku_kaligina_asaukaryaaniki_chintistunnamu.mp3');
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_te/raddu_cheyabadinadi.mp3');
       sequence.push('/audio_assets/phrases_te/prayaanikulaku_kaligina_asaukaryaaniki_chintistunnamu.mp3');
     }
 
-    // 8. Closing: Dhanyavaadamulu ("ధన్యవాదములు.")
-    sequence.push('/audio_assets/phrases_te/dhanyavaadamulu.mp3');
+    // 8. Closing: Dhanyavaadamulu ("ధన్యవాదములు.") — omitted in Platform Change
+    if (status !== 'platform_change') {
+      sequence.push('/audio_assets/phrases_te/dhanyavaadamulu.mp3');
+    }
 
   } else if (language === 'tamil') {
     if (isUrgent) {
@@ -409,11 +529,11 @@ export function buildRailwayAudioSequence({
       sequence.push(`/audio_assets/digits_ta/${d}.mp3`);
     });
     sequence.push(`/audio_assets/trains_ta/${trainKey}.mp3`);
-    if (fromStation) {
+    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_ta/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_ta/ilirundhu.mp3');
     }
-    if (viaStations && viaStations.length > 0) {
+    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_ta/matrum.mp3');
@@ -422,7 +542,7 @@ export function buildRailwayAudioSequence({
       });
       sequence.push('/audio_assets/phrases_ta/sellum_vazhiyaaga.mp3');
     }
-    if (toStation && status !== 'terminated') {
+    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_ta/${toStation}.mp3`);
     }
     const safePlat = Math.min(24, Math.max(1, platNum));
@@ -434,6 +554,7 @@ export function buildRailwayAudioSequence({
       sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
       sequence.push('/audio_assets/phrases_ta/il_vandhu_serndhulladhu.mp3');
     } else if (status === 'terminated') {
+      sequence.push('/audio_assets/phrases_ta/nadaimedai_en.mp3');
       sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
       sequence.push('/audio_assets/phrases_ta/il_vandhu_serndhulladhu.mp3');
       sequence.push('/audio_assets/phrases_ta/iththudan_thanadhu_payanaththai_mudiththuk_kolgiradhu.mp3');
@@ -452,11 +573,65 @@ export function buildRailwayAudioSequence({
     } else if (status === 'ready_to_leave') {
       sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
       sequence.push('/audio_assets/phrases_ta/ilirundhu_purappada_thayaaraaga_ulladhu.mp3');
+    } else if (status === 'running_late') {
+      if (delayHours === 0 && delayMinutes === 0) {
+        sequence.push('/audio_assets/phrases_ta/thanadhu_kurippitta_neerathirku_odikondirukiradhu.mp3');
+      } else {
+        sequence.push('/audio_assets/phrases_ta/thanadhu_kurippitta_neerathilirundhu.mp3');
+        if (delayHours > 0) {
+          if (delayHours === 1) {
+            sequence.push('/audio_assets/phrases_ta/oru.mp3');
+          } else {
+            sequence.push(`/audio_assets/numbers_ta/${delayHours}.mp3`);
+          }
+          sequence.push('/audio_assets/phrases_ta/mani.mp3');
+        }
+        if (delayMinutes > 0) {
+          sequence.push(`/audio_assets/numbers_ta/${delayMinutes}.mp3`);
+          sequence.push('/audio_assets/phrases_ta/nimidangal_thaamadhamaaga_odikondirukiradhu.mp3');
+        } else if (delayHours > 0) {
+          sequence.push('/audio_assets/phrases_ta/thaamadhamaaga_odikondirukiradhu.mp3');
+        }
+        sequence.push('/audio_assets/phrases_ta/eerpattra_shiramaththirku_varundhugirom.mp3');
+      }
+    } else if (status === 'platform_change') {
+      const safeOldPlat = Math.min(24, Math.max(1, oldPlatNum));
+      sequence.push('/audio_assets/phrases_ta/nadaimedai_en.mp3');
+      sequence.push(`/audio_assets/platforms_ta/${safeOldPlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ta/il_vara_vendiya.mp3');
+      sequence.push('/audio_assets/phrases_ta/ini_nadaimedai_en.mp3');
+      sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ta/il_vandhu_serum_change.mp3');
+      sequence.push('/audio_assets/phrases_ta/payanigal_indha_maatraththai_gavanaththil_kollavum.mp3');
+      sequence.push('/audio_assets/phrases_ta/eerpattra_shiramaththirku_varundhugirom.mp3');
+    } else if (status === 'diverted') {
+      if (viaStations && viaStations.length > 0) {
+        viaStations.forEach((vKey, idx) => {
+          if (idx === viaStations.length - 1 && viaStations.length > 1) {
+            sequence.push('/audio_assets/phrases_ta/matrum.mp3');
+          }
+          sequence.push(`/audio_assets/stations_ta/${vKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_ta/vazhiyaaga_maatrividappattulladhu.mp3');
+      }
+      if (skippedStations && skippedStations.length > 0) {
+        sequence.push('/audio_assets/phrases_ta/matrum.mp3');
+        skippedStations.forEach((sKey, idx) => {
+          if (idx === skippedStations.length - 1 && skippedStations.length > 1) {
+            sequence.push('/audio_assets/phrases_ta/matrum.mp3');
+          }
+          sequence.push(`/audio_assets/stations_ta/${sKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_ta/vazhiyaaga_sellaadhu.mp3');
+      }
+      sequence.push('/audio_assets/phrases_ta/eerpattra_shiramaththirku_varundhugirom.mp3');
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_ta/raththu_seiyyappattulladhu.mp3');
       sequence.push('/audio_assets/phrases_ta/eerpattra_shiramaththirku_varundhugirom.mp3');
     }
-    sequence.push('/audio_assets/phrases_ta/nandri.mp3');
+    if (status !== 'platform_change') {
+      sequence.push('/audio_assets/phrases_ta/nandri.mp3');
+    }
 
   } else if (language === 'malayalam') {
     if (isUrgent) {
@@ -471,17 +646,17 @@ export function buildRailwayAudioSequence({
     if (TRAIN_ASSETS[trainKey]) {
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
-    if (fromStation) {
+    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_ml/muthal.mp3');
     }
-    if (viaStations && viaStations.length > 0) {
+    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey) => {
         sequence.push(`/audio_assets/stations_hi_ml/${vKey}.mp3`);
       });
       sequence.push('/audio_assets/phrases_ml/vazhi.mp3');
     }
-    if (toStation && status !== 'terminated') {
+    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${toStation}.mp3`);
       sequence.push('/audio_assets/phrases_ml/vare_pokunna.mp3');
     }
@@ -512,11 +687,64 @@ export function buildRailwayAudioSequence({
     } else if (status === 'ready_to_leave') {
       sequence.push(`/audio_assets/platforms_ml/${safePlat}.mp3`);
       sequence.push('/audio_assets/phrases_ml/platformil_ninnum_purappedan_thayyarayi_nilkkunnu.mp3');
+    } else if (status === 'running_late') {
+      if (delayHours === 0 && delayMinutes === 0) {
+        sequence.push('/audio_assets/phrases_ml/kkrithya_samayath_odikkondirikkunnu.mp3');
+      } else {
+        sequence.push('/audio_assets/phrases_ml/nischitha_samayatthekkal.mp3');
+        if (delayHours > 0) {
+          if (delayHours === 1) {
+            sequence.push('/audio_assets/phrases_ml/oru.mp3');
+          } else {
+            sequence.push(`/audio_assets/minutes_ml/${delayHours}.mp3`);
+          }
+          sequence.push('/audio_assets/phrases_ml/manikoor.mp3');
+        }
+        if (delayMinutes > 0) {
+          sequence.push(`/audio_assets/minutes_ml/${delayMinutes}.mp3`);
+          sequence.push('/audio_assets/phrases_ml/minute_vaikiyaan_odunnathu.mp3');
+        } else if (delayHours > 0) {
+          sequence.push('/audio_assets/phrases_ml/vaikiyaan_odunnathu.mp3');
+        }
+        sequence.push('/audio_assets/phrases_ml/yaathrakkaarkkundaya_asowkaryathil_khedikkunnu.mp3');
+      }
+    } else if (status === 'platform_change') {
+      const safeOldPlat = Math.min(24, Math.max(1, oldPlatNum));
+      sequence.push(`/audio_assets/platforms_ml/${safeOldPlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ml/platformilekku_etthendiyirunna.mp3');
+      sequence.push('/audio_assets/phrases_ml/ini_muthal.mp3');
+      sequence.push(`/audio_assets/platforms_ml/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ml/platformilekku_varunnathaanu.mp3');
+      sequence.push('/audio_assets/phrases_ml/yaathrakkaar_ee_maattam_shraddhikkendathaanu.mp3');
+      sequence.push('/audio_assets/phrases_ml/yaathrakkaarkkundaya_asowkaryathil_khedikkunnu.mp3');
+    } else if (status === 'diverted') {
+      if (viaStations && viaStations.length > 0) {
+        viaStations.forEach((vKey, idx) => {
+          if (idx === viaStations.length - 1 && viaStations.length > 1) {
+            sequence.push('/audio_assets/phrases_ml/koodathe.mp3');
+          }
+          sequence.push(`/audio_assets/stations_hi_ml/${vKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_ml/vazhi_thirichuvittirikkunnu.mp3');
+      }
+      if (skippedStations && skippedStations.length > 0) {
+        sequence.push('/audio_assets/phrases_ml/koodathe.mp3');
+        skippedStations.forEach((sKey, idx) => {
+          if (idx === skippedStations.length - 1 && skippedStations.length > 1) {
+            sequence.push('/audio_assets/phrases_ml/koodathe.mp3');
+          }
+          sequence.push(`/audio_assets/stations_hi_ml/${sKey}.mp3`);
+        });
+        sequence.push('/audio_assets/phrases_ml/vazhi_kadannupokunnathalla.mp3');
+      }
+      sequence.push('/audio_assets/phrases_ml/yaathrakkaarkkundaya_asowkaryathil_khedikkunnu.mp3');
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_ml/raddhaakkiyirikkunnu.mp3');
       sequence.push('/audio_assets/phrases_ml/yaathrakkaarkkundaya_asowkaryathil_khedikkunnu.mp3');
     }
-    sequence.push('/audio_assets/phrases_ml/nanni.mp3');
+    if (status !== 'platform_change') {
+      sequence.push('/audio_assets/phrases_ml/nanni.mp3');
+    }
   }
 
   // Opening mic key-tone / chirp (plays right after the 3-tone chime)
