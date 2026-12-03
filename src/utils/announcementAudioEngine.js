@@ -4,6 +4,117 @@
  * No synthetic/robotic TTS voices - Pure authentic announcer voice clips.
  */
 
+export const SECURITY_ALERT_ASSETS = {
+  unattended_baggage: {
+    te: '/audio_assets/station_alerts/unattended_baggage_te.mp3',
+    hi: '/audio_assets/station_alerts/unattended_baggage_hi.mp3',
+    en: '/audio_assets/station_alerts/unattended_baggage_en.mp3',
+    ta: '/audio_assets/station_alerts/unattended_baggage_ta.mp3',
+    ml: '/audio_assets/station_alerts/unattended_baggage_ml.mp3',
+  },
+  track_crossing_safety: {
+    te: '/audio_assets/station_alerts/track_crossing_safety_te.mp3',
+    hi: '/audio_assets/station_alerts/track_crossing_safety_hi.mp3',
+    en: '/audio_assets/station_alerts/track_crossing_safety_en.mp3',
+    ta: '/audio_assets/station_alerts/track_crossing_safety_ta.mp3',
+    ml: '/audio_assets/station_alerts/track_crossing_safety_ml.mp3',
+  },
+  pickpocketing_safety: {
+    te: '/audio_assets/station_alerts/pickpocketing_safety_te.mp3',
+    hi: '/audio_assets/station_alerts/pickpocketing_safety_hi.mp3',
+    en: '/audio_assets/station_alerts/pickpocketing_safety_en.mp3',
+    ta: '/audio_assets/station_alerts/pickpocketing_safety_ta.mp3',
+    ml: '/audio_assets/station_alerts/pickpocketing_safety_ml.mp3',
+  },
+  beware_of_strangers: {
+    te: '/audio_assets/station_alerts/beware_of_strangers_te.mp3',
+    hi: '/audio_assets/station_alerts/beware_of_strangers_hi.mp3',
+    en: '/audio_assets/station_alerts/beware_of_strangers_en.mp3',
+    ta: '/audio_assets/station_alerts/beware_of_strangers_ta.mp3',
+    ml: '/audio_assets/station_alerts/beware_of_strangers_ml.mp3',
+  },
+  railmadad_139: {
+    te: '/audio_assets/station_alerts/railmadad_139_te.mp3',
+    hi: '/audio_assets/station_alerts/railmadad_139_hi.mp3',
+    en: '/audio_assets/station_alerts/railmadad_139_en.mp3',
+    ta: '/audio_assets/station_alerts/railmadad_139_ta.mp3',
+    ml: '/audio_assets/station_alerts/railmadad_139_ml.mp3',
+  },
+  cleanliness_garbage: {
+    te: '/audio_assets/station_alerts/cleanliness_garbage_te.mp3',
+    hi: '/audio_assets/station_alerts/cleanliness_garbage_hi.mp3',
+    en: '/audio_assets/station_alerts/cleanliness_garbage_en.mp3',
+    ta: '/audio_assets/station_alerts/cleanliness_garbage_ta.mp3',
+    ml: '/audio_assets/station_alerts/cleanliness_garbage_ml.mp3',
+  },
+};
+
+export function hasSecurityAlertAudio(alertId, langCode) {
+  return Boolean(SECURITY_ALERT_ASSETS[alertId] && SECURITY_ALERT_ASSETS[alertId][langCode]);
+}
+
+export function getSecurityAlertAudioClip(alertId, langCode) {
+  return (SECURITY_ALERT_ASSETS[alertId] && SECURITY_ALERT_ASSETS[alertId][langCode]) || null;
+}
+
+export const COMMERCIAL_ADS = [
+  {
+    id: 'ambica_agarbathies_te',
+    title: 'Ambica Agarbathies — ఓ అంబికా ధూపమా',
+    sponsor: 'Ambica Group',
+    lang: 'te',
+    langLabel: 'TELUGU',
+    category: 'Regional Brand Jingle',
+    durationSec: 17,
+    durationLabel: '0:17',
+    src: '/audio_assets/commercial/te/ambica_agarbathies.mp3',
+  },
+  {
+    id: 'sbi_digital_banking_hi',
+    title: 'SBI Video KYC — Solid Bank Ki Solid Banking',
+    sponsor: 'State Bank of India',
+    lang: 'hi',
+    langLabel: 'HINDI',
+    category: 'National BFSI Campaign',
+    durationSec: 22,
+    durationLabel: '0:22',
+    src: '/audio_assets/commercial/hi/sbi_digital_banking.mp3',
+  },
+  {
+    id: 'berger_weathercoat_ml',
+    title: 'Berger WeatherCoat Long Life',
+    sponsor: 'Berger Paints',
+    lang: 'ml',
+    langLabel: 'MALAYALAM',
+    category: 'Regional Home Decor',
+    durationSec: 47,
+    durationLabel: '0:47',
+    src: '/audio_assets/commercial/ml/berger_weathercoat.mp3',
+  },
+  {
+    id: 'chennai_silks_ta',
+    title: 'The Chennai Silks — Deepavali Celebrations',
+    sponsor: 'The Chennai Silks',
+    lang: 'ta',
+    langLabel: 'TAMIL',
+    category: 'Regional Retail Jingle',
+    durationSec: 57,
+    durationLabel: '0:57',
+    src: '/audio_assets/commercial/ta/chennai_silks.mp3',
+  },
+  {
+    id: 'kelloggs_chocos_en',
+    title: "Kellogg's Multigrain Chocos",
+    sponsor: "Kellogg's India",
+    lang: 'en',
+    langLabel: 'ENGLISH',
+    category: 'National FMCG Campaign',
+    durationSec: 22,
+    durationLabel: '0:22',
+    src: '/audio_assets/commercial/en/kelloggs_chocos.mp3',
+  },
+];
+
 export const TRAIN_ASSETS = {
   'amritsar_shatabdi_express': { name: 'Amritsar Shatabdi Express', file: '/audio_assets/trains/amritsar_shatabdi_express.mp3' },
   'bengaluru_rajdhani_express': { name: 'Bengaluru Rajdhani Express', file: '/audio_assets/trains/bengaluru_rajdhani_express.mp3' },

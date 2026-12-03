@@ -1,6 +1,13 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { RailwayAnnouncementPlayer, buildRailwayAudioSequence } from '../utils/announcementAudioEngine';
+import {
+  RailwayAnnouncementPlayer,
+  buildRailwayAudioSequence,
+  getSecurityAlertAudioClip,
+  hasSecurityAlertAudio,
+  COMMERCIAL_ADS,
+} from '../utils/announcementAudioEngine';
 import RailwayLedClock from './RailwayLedClock';
+import StationTaddbBoard from './StationTaddbBoard';
 
 const RAILWAY_TRAINS = [
   // 1. Telangana Express (HYB ⇄ NDLS)
@@ -581,7 +588,6 @@ const ANNOUNCEMENT_CATEGORIES = [
   { id: 'coach', label: 'Coach Guidance Announcements', desc: 'Rake composition, coach positions & extra coach guidance' },
   { id: 'security', label: 'Security & Passenger Safety Announcements', desc: 'RPF security alerts, baggage warning & track crossing safety' },
   { id: 'commercial', label: 'Commercial & Monetization Announcements', desc: 'Sponsor audio ads injection, brand jingles & station amenities' },
-  { id: 'emergency', label: 'Emergency & Priority Override Announcements', desc: 'Medical SOS, doctor assistance & lost & found child alerts' },
 ];
 
 const TRANSLATION_MAP = {
@@ -793,6 +799,87 @@ const COACH_STANDALONE_TYPES = ['ENG', 'GS', 'GEN', 'PC', 'SLR', 'EOG', 'DTC', '
 const COACH_NUMBERED_PREFIXES = ['S', 'B', 'A', 'H', 'D', 'C', 'E', 'DL', 'HA', 'AB', 'M'];
 const ALL_COACH_PREFIXES = [...COACH_STANDALONE_TYPES, ...COACH_NUMBERED_PREFIXES];
 
+const SECURITY_ALERTS = [
+  {
+    id: 'unattended_baggage',
+    title: 'Unattended Baggage',
+    subtitle: 'Bomb / Suspicious Object Alert',
+    badge: 'RPF Core',
+    scripts: {
+      te: 'ప్రయాణికులకు ముఖ్య గమనిక. ప్లాట్‌ఫారమ్ పై గాని రైలు బోగీలలో గాని ఎవరికీ చెందని అనుమానాస్పద వస్తువులు కనిపిస్తే వాటిని తాకవద్దు. వెంటనే రైల్వే పోలీసులకు లేదా స్టేషన్ అధికారులకు తెలియజేయగలరు.',
+      en: 'May I have your attention please. Passengers are requested not to touch any unclaimed or suspicious objects lying on the platform or inside the train. Please report them immediately to the Railway Police or station authorities.',
+      hi: 'यात्रीगण कृपया ध्यान दें। प्लेटफार्म या रेलगाड़ी के डब्बे में रखी किसी भी लावारिस या संदिग्ध वस्तु को न छुएं। इसकी सूचना तुरंत रेलवे पुलिस या स्टेशन अधिकारियों को दें।',
+      ta: 'பயணிகளின் கவனத்திற்கு. நடைமேடையிலோ அல்லது ரயில் பெட்டிகளிலோ கேட்பாரற்று கிடக்கும் சந்தேகத்திற்கிடமான பொருட்களை தொட வேண்டாம். உடனடியாக ரயில்வே காவல்துறைக்கோ அல்லது நிலைய அதிகாரிகளுக்கோ தகவல் தெரிவிக்கவும்.',
+      ml: 'യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. പ്ലാറ്റ്‌ഫോമിലോ ട്രെയിൻ കോച്ചുകളിലോ ഉടമസ്ഥരില്ലാതെ കിടക്കുന്ന സംശയാസ്പദമായ വസ്തുക്കൾ തൊടരുത്. ഉടൻ തന്നെ റെയിൽവേ പോലീസിനെയോ സ്റ്റേഷൻ അധികൃതരെയോ വിവരം അറിയിക്കുക.',
+    },
+  },
+  {
+    id: 'track_crossing_safety',
+    title: 'Track Crossing Warning',
+    subtitle: 'Use FOB / Subway Only',
+    badge: 'Track Safety',
+    scripts: {
+      te: 'ప్రయాణికులకు విజ్ఞప్తి. రైలు పట్టాలు దాటడం చట్టరీత్యా నేరం మరియు ప్రాణహాని. ఒక ప్లాట్‌ఫారమ్ నుండి మరొక ప్లాట్‌ఫారమ్‌కు వెళ్ళడానికి ఫుట్ ఓవర్ బ్రిడ్జ్ లేదా సబ్‌వే మాత్రమే ఉపయోగించగలరు.',
+      en: 'Your attention please. Crossing railway tracks is strictly prohibited and is a punishable offence. Passengers are requested to use the foot overbridge or subway to change platforms safely.',
+      hi: 'कृपया ध्यान दें। रेल की पटरियों को पार करना दंडनीय अपराध और जानलेवा है। एक प्लेटफार्म से दूसरे प्लेटफार्म पर जाने के लिए कृपया ऊपरी पुल या सबवे का ही प्रयोग करें।',
+      ta: 'தயவு செய்து கவனிக்கவும். ரயில் தண்டவாளங்களைக் கடப்பது தண்டனைக்குரிய குற்றமாகும். பாதுகாப்பாக நடைமேடை மாறுவதற்கு நடைமேம்பாலம் அல்லது சுரங்கப் பாதையை மட்டுமே பயன்படுத்துமாறு கேட்டுக் கொள்ளப்படுகிறீர்கள்.',
+      ml: 'ദയവായി ശ്രദ്ധിക്കുക. റെയിൽവേ പാളങ്ങൾ മുറിച്ചു കടക്കുന്നത് ശിക്ഷാർഹമായ കുറ്റവും അപകടകരവുമാണ്. പ്ലാറ്റ്‌ഫോമുകൾ മാറുന്നതിനായി കാൽനട മേൽപ്പാലമോ സബ്‌വേയോ മാത്രം ഉപയോഗിക്കുക.',
+    },
+  },
+  {
+    id: 'pickpocketing_safety',
+    title: 'Pickpocketing & Theft Alert',
+    subtitle: 'Crowded Platform Caution',
+    badge: 'Valuables',
+    scripts: {
+      te: 'ప్రయాణికులకు ముఖ్య గమనిక. రద్దీగా ఉన్న ప్లాట్‌ఫారమ్‌లపై మరియు రైలు ఎక్కేటప్పుడు మీ పర్సులు, మొబైల్ ఫోన్లు మరియు విలువైన వస్తువులను జాగ్రత్తగా చూసుకోండి. జేబు దొంగల పట్ల అప్రమత్తంగా ఉండగలరు.',
+      en: 'May I have your attention please. Passengers are advised to take care of their luggage, mobile phones, and valuables on crowded platforms and while boarding trains. Please beware of pickpockets.',
+      hi: 'यात्रीगण कृपया ध्यान दें। भीड़भाड़ वाले प्लेटफार्मों पर और गाड़ी में चढ़ते समय अपने बैग, मोबाइल फोन और कीमती सामान का विशेष ध्यान रखें। जेबकतरों से सावधान रहें।',
+      ta: 'பயணிகளின் கவனத்திற்கு. கூட்ட நெரிசலான நடைமேடைகளிலும் ரயிலில் ஏறும் போதும் உங்கள் உடைமைகள், கைபேசிகள் மற்றும் விலையுயர்ந்த பொருட்களை கவனமாக பார்த்துக் கொள்ளவும். பிக்பாக்கெட் திருடர்களிடம் எச்சரிக்கையாக இருக்கவும்.',
+      ml: 'യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. തിരക്കേറിയ പ്ലാറ്റ്‌ഫോമുകളിലും ട്രെയിനിൽ കയറുമ്പോഴും നിങ്ങളുടെ ബാഗുകൾ, മൊബൈൽ ഫോണുകൾ, വിലപിടിപ്പുള്ള വസ്തുക്കൾ എന്നിവ പ്രത്യേകം ശ്രദ്ധിക്കുക. പോക്കറ്റടിക്കാരെ സൂക്ഷിക്കുക.',
+    },
+  },
+  {
+    id: 'beware_of_strangers',
+    title: 'Beware of Strangers',
+    subtitle: 'Anti-Drugging / Food Safety',
+    badge: 'GRP Advisory',
+    scripts: {
+      te: 'ప్రయాణికులకు విజ్ఞప్తి. ప్రయాణ సమయంలో అపరిచిత వ్యక్తులు ఇచ్చే బిస్కెట్లు, టీ, పానీయాలు లేదా ఆహార పదార్థాలను స్వీకరించవద్దు. మత్తుమందు ఇచ్చి దోచుకునే ముఠాల పట్ల జాగ్రత్త వహించగలరు.',
+      en: 'Your attention please. Do not accept eatables, tea, biscuits, or drinks offered by strangers during your journey. Beware of drugging gangs and report suspicious persons to the Railway Police immediately.',
+      hi: 'कृपया ध्यान दें। यात्रा के दौरान किसी भी अनजान व्यक्ति द्वारा दिए गए बिस्कुट, चाय, पानी या खाने-पीने की वस्तुएं न खाएं। जहरखुरानी गिरोह से सतर्क रहें और तुरंत रेलवे पुलिस को सूचित करें।',
+      ta: 'தயவுசெய்து கவனிக்கவும். பயணத்தின் போது அறிமுகமில்லாத நபர்கள் கொடுக்கும் பிஸ்கட், தேநீர், குளிர்பானங்கள் மற்றும் உணவுப் பொருட்களை வாங்க வேண்டாம். மயக்க மருந்து கொடுத்து திருடும் கும்பலிடம் எச்சரிக்கையாக இருக்கவும்.',
+      ml: 'ദയവായി ശ്രദ്ധിക്കുക. യാത്രയ്ക്കിടെ അപരിചിതർ നൽകുന്ന ബിസ്ക്കറ്റ്, ചായ, പാനീയങ്ങൾ, ഭക്ഷണസാധനങ്ങൾ എന്നിവ സ്വീകരിക്കരുത്. മയക്കുമരുന്ന് നൽകി കവർച്ച നടത്തുന്ന സംഘങ്ങളെ സൂക്ഷിക്കുക.',
+    },
+  },
+  {
+    id: 'railmadad_139',
+    title: 'Women & Child Helpline (139)',
+    subtitle: 'RPF / RailMadad Security',
+    badge: 'Helpline 139',
+    scripts: {
+      te: 'దయచేసి గమనించండి. రైలులో లేదా స్టేషన్ ఆవరణలో మహిళలు, పిల్లలు మరియు వృద్ధుల భద్రత కోసం రైల్వే పోలీసుల సహాయం కొరకు వెంటనే 139 కు డయల్ చేయండి. రైల్వే రక్షణ దళం ఎల్లప్పుడూ మీ సేవలో సిద్ధంగా ఉన్నది.',
+      en: 'Attention passengers. For the safety and security of women, children, and senior citizens on trains or station premises, please dial helpline number 139 immediately for assistance. Railway Protection Force is always at your service.',
+      hi: 'यात्रीगण कृपया ध्यान दें। स्टेशन परिसर या रेलगाड़ी में महिलाओं, बच्चों और वरिष्ठ नागरिकों की सुरक्षा एवं सहायता के लिए तुरंत हेल्पलाइन नंबर 139 पर डायल करें। रेलवे सुरक्षा बल सदैव आपकी सेवा में तत्पर है।',
+      ta: 'பயணிகளுக்கு முக்கிய அறிவிப்பு. ரயிலிலோ அல்லது நிலைய வளாகத்திலோ பெண்கள், குழந்தைகள் மற்றும் மூத்த குடிமக்களின் பாதுகாப்பிற்காக உடனடியாக உதவி எண் 139 ஐ அழைக்கவும். ரயில்வே பாதுகாப்புப் படை எப்போதும் உங்கள் சேவையில் உள்ளது.',
+      ml: 'യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിനിലോ സ്റ്റേഷൻ പരിസരത്തോ സ്ത്രീകൾ, കുട്ടികൾ, മുതിർന്ന പൗരന്മാർ എന്നിവരുടെ സുരക്ഷയ്ക്കും സഹായത്തിനുമായി ഉടൻ തന്നെ ഹെൽപ്പ്ലൈൻ നമ്പർ 139-ൽ വിളിക്കുക. റെയിൽവേ സംരക്ഷണ സേന എപ്പോഴും നിങ്ങളുടെ സേവനത്തിനുണ്ട്.',
+    },
+  },
+  {
+    id: 'cleanliness_garbage',
+    title: 'Swachh Bharat Cleanliness',
+    subtitle: 'Station & Coach Hygiene',
+    badge: 'Swachh Rail',
+    scripts: {
+      te: 'దయచేసి గమనించండి. రైల్వే స్టేషన్ పరిసరాలను మరియు రైలు బోగీలను పరిశుభ్రంగా ఉంచడంలో సహకరించండి. చెత్తను ప్లాట్‌ఫారమ్ పై వేయకుండా చెత్తబుట్టలలో మాత్రమే వేయగలరు. ధన్యవాదములు.',
+      en: 'Attention passengers. Please help us keep the railway station and trains clean. Do not litter on platforms or tracks and always use the dustbins provided. Thank you.',
+      hi: 'यात्रीगण कृपया ध्यान दें। रेलवे स्टेशन और रेलगाड़ियों को स्वच्छ रखने में हमारी सहायता करें। कूड़ा कचरा प्लेटफार्म या पटरियों पर न फेंकें। सदैव कूड़ेदान का ही उपयोग करें। धन्यवाद।',
+      ta: 'பயணிகளுக்கு அன்பான வேண்டுகோள். ரயில் நிலையத்தையும் ரயில்களையும் தூய்மையாக வைத்திருக்க உதவுங்கள். குப்பைகளை நடைமேடையிலோ தண்டவாளத்திலோ வீசாமல் குப்பைத் தொட்டியில் மட்டுமே போடவும். நன்றி.',
+      ml: 'യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. റെയിൽവേ സ്റ്റേഷനും ട്രെയിനുകളും ശുചിയായി സൂക്ഷിക്കാൻ സഹകരിക്കുക. മാലിന്യങ്ങൾ പ്ലാറ്റ്‌ഫോമിലോ പാളത്തിലോ വലിച്ചെറിയാതെ ചവറ്റുകുട്ടകളിൽ മാത്രം നിക്ഷേപിക്കുക. നന്ദി.',
+    },
+  },
+];
+
 const COACH_CLASS_RANK = {
   ENG: 0,
   DTC: 0,
@@ -964,6 +1051,7 @@ const generateAnnouncementText = (lang, {
   coachGuidanceMode = 'full_rake',
   spotCoach = 'GS',
   coachPlacement = 'front',
+  securityAlertId = 'unattended_baggage',
   viaStations,
   skippedStations = [],
   scheduledHours = '06',
@@ -972,6 +1060,10 @@ const generateAnnouncementText = (lang, {
   delayMinutes = 0,
   isUrgent = false,
 }) => {
+  if (category === 'security') {
+    const alertObj = SECURITY_ALERTS.find((a) => a.id === securityAlertId) || SECURITY_ALERTS[0];
+    return (alertObj?.scripts && alertObj.scripts[lang]) || alertObj?.scripts?.en || '';
+  }
   if (!train) return '';
   const buildText = () => {
   const trainNo = train.no;
@@ -1268,7 +1360,7 @@ const LANG_DISPLAY_NAMES = {
   ml: 'MALAYALAM (മലയാളം)',
 };
 
-function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isActive = false, isCompleted = false }) {
+function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isActive = false, isCompleted = false, audioPending = false }) {
   const graphemes = useMemo(() => {
     if (!text) return [];
     try {
@@ -1324,6 +1416,10 @@ function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isAc
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
               </svg>
               Broadcast Complete
+            </span>
+          ) : audioPending ? (
+            <span className="text-[10px] leading-4 font-medium uppercase tracking-wider text-amber-400/90 font-sans">
+              Script Ready • Audio Pending
             </span>
           ) : (
             <span className="text-[10px] leading-4 font-medium uppercase tracking-wider text-zinc-600 font-sans">
@@ -1386,6 +1482,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const [newCoachNumber, setNewCoachNumber] = useState('1');
   const [isCoachPrefixOpen, setIsCoachPrefixOpen] = useState(false);
   const [isCoachNumberOpen, setIsCoachNumberOpen] = useState(false);
+  const [selectedSecurityAlert, setSelectedSecurityAlert] = useState(SECURITY_ALERTS[0].id);
+  const [selectedCommercialId, setSelectedCommercialId] = useState(COMMERCIAL_ADS[0]?.id || '');
+  const [commercialSearchQuery, setCommercialSearchQuery] = useState('');
+  const [commercialPlaybackTime, setCommercialPlaybackTime] = useState({ current: 0, total: COMMERCIAL_ADS[0]?.durationSec || 17 });
+  const [liveTrainOverrides, setLiveTrainOverrides] = useState({});
   const [selectedZones, setSelectedZones] = useState(PHASE_RECOMMENDED_ZONES['arrival']); // Auto recommended based on operational phase
   const [isBroadcastingActive, setIsBroadcastingActive] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState({
@@ -1564,6 +1665,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setIsBroadcastingActive(false);
     setBroadcastProgress({ activeLang: null, langProgress: {} });
     setSelectedStation(station);
+    setLiveTrainOverrides({});
     setIsStationDropdownOpen(false);
     setStationSearchQuery('');
     setSkippedViaStations([]);
@@ -1628,7 +1730,41 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const hasDiversionAction = divertedAddedStations.length > 0 || skippedViaStations.length > 0;
   const isDivertedSelectionPending = isDiverted && (!hasDiversionAction || activeViaStations.length === 0);
   const isRakeEditLocked = selectedCategory === 'coach' && isEditingRake;
-  const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending || isRakeEditLocked;
+
+  // Dynamic Commercial Ad Inventory scoped automatically to selected junction's active languages
+  const stationLangOrder = selectedStation.languages || ['te', 'hi', 'en'];
+  const stationCommercialAds = useMemo(() => {
+    const matching = COMMERCIAL_ADS.filter(
+      (ad) => ad.lang === 'all' || stationLangOrder.includes(ad.lang)
+    );
+    return matching.sort((a, b) => {
+      const idxA = stationLangOrder.indexOf(a.lang);
+      const idxB = stationLangOrder.indexOf(b.lang);
+      const rankA = idxA === -1 ? 99 : idxA;
+      const rankB = idxB === -1 ? 99 : idxB;
+      return rankA - rankB;
+    });
+  }, [stationLangOrder]);
+
+  const filteredCommercialAds = useMemo(() => {
+    const q = commercialSearchQuery.trim().toLowerCase();
+    if (!q) return stationCommercialAds;
+    return stationCommercialAds.filter(
+      (ad) =>
+        ad.title.toLowerCase().includes(q) ||
+        ad.sponsor.toLowerCase().includes(q) ||
+        ad.category.toLowerCase().includes(q) ||
+        ad.langLabel.toLowerCase().includes(q)
+    );
+  }, [stationCommercialAds, commercialSearchQuery]);
+
+  const activeCommercialAd =
+    stationCommercialAds.find((ad) => ad.id === selectedCommercialId) ||
+    stationCommercialAds[0] ||
+    null;
+
+  const isCommercialMissingForStation = selectedCategory === 'commercial' && !activeCommercialAd;
+  const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending || isRakeEditLocked || isCommercialMissingForStation;
 
   const defaultTrainCoaches = selectedTrain?.coaches || [];
   const isRakeModified = committedCoaches.length !== defaultTrainCoaches.length || committedCoaches.some((c, i) => c !== defaultTrainCoaches[i]);
@@ -1789,6 +1925,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
     if (isBroadcastBlocked) return;
 
+    // Close any open popovers & lock console inputs for the duration of broadcast
+    setIsStationDropdownOpen(false);
+    setIsCategoryDropdownOpen(false);
+    setIsTrainDropdownOpen(false);
+    setIsDivertedDropdownOpen(false);
+    setIsCoachPrefixOpen(false);
+    setIsCoachNumberOpen(false);
+
     // Map category & operational railway phase to authentic CRIS audio sequence status
     let statusKey = 'arrival';
     if (selectedCategory === 'coach') {
@@ -1839,60 +1983,90 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     const structuredSequence = [
       { src: '/audio_assets/mic_chirp.mp3', isChirp: true, lang: null },
     ];
+    let playedLangs = langs;
 
-    langs.forEach((langCode, idx) => {
-      const langKey = langKeyMap[langCode] || 'english';
-      const langSeq = buildRailwayAudioSequence({
-        language: langKey,
-        trainNumber: selectedTrain?.no || '12723',
-        trainKey: selectedTrain?.trainKey || 'telangana_express',
-        fromStation: selectedTrain?.fromKey || 'hyderabad',
-        toStation: selectedTrain?.toKey || 'new_delhi',
-        viaStations: viaAudioKeys,
-        skippedStations: skippedAudioKeys,
-        coaches: committedCoaches,
-        spotCoach: selectedSpotCoach,
-        coachPlacement,
-        platform: platNumber,
-        oldPlatform: oldPlatNumber,
-        status: statusKey,
-        isUrgent,
-        delayHours: delayInfo?.delayHours || 0,
-        delayMinutes: delayInfo?.delayMinutes || 0,
-        depHours: customHours || scheduledHours || '06',
-        depMins: customMins || scheduledMins || '45',
+    if (selectedCategory === 'commercial') {
+      if (!activeCommercialAd) return;
+      playedLangs = [activeCommercialAd.lang];
+      structuredSequence.push({
+        src: activeCommercialAd.src,
+        lang: activeCommercialAd.lang,
       });
-
-      // Strip opening and closing mic_chirp from individual language sequences
-      const contentClips = langSeq.filter((f) => {
-        const path = typeof f === 'string' ? f : (f?.src || '');
-        return path !== '/audio_assets/mic_chirp.mp3';
-      });
-
-      if (idx > 0) {
-        // Natural CRIS RDSO key-tone transition between languages
-        structuredSequence.push({
-          src: '/audio_assets/mic_chirp.mp3',
-          isChirp: true,
-          lang: null,
-        });
-      }
-
-      contentClips.forEach((clip) => {
-        if (clip && typeof clip === 'object' && typeof clip.pauseMs === 'number') {
+    } else if (selectedCategory === 'security') {
+      const readyLangs = langs.filter((l) => hasSecurityAlertAudio(selectedSecurityAlert, l));
+      if (readyLangs.length === 0) return;
+      playedLangs = readyLangs;
+      readyLangs.forEach((langCode, idx) => {
+        if (idx > 0) {
           structuredSequence.push({
-            pauseMs: clip.pauseMs,
+            src: '/audio_assets/mic_chirp.mp3',
+            isChirp: true,
+            lang: null,
+          });
+        }
+        const clipPath = getSecurityAlertAudioClip(selectedSecurityAlert, langCode);
+        if (clipPath) {
+          structuredSequence.push({
+            src: clipPath,
             lang: langCode,
           });
-          return;
         }
-        const path = typeof clip === 'string' ? clip : (clip?.src || '');
-        structuredSequence.push({
-          src: path,
-          lang: langCode,
+      });
+    } else {
+      langs.forEach((langCode, idx) => {
+        const langKey = langKeyMap[langCode] || 'english';
+        const langSeq = buildRailwayAudioSequence({
+          language: langKey,
+          trainNumber: selectedTrain?.no || '12723',
+          trainKey: selectedTrain?.trainKey || 'telangana_express',
+          fromStation: selectedTrain?.fromKey || 'hyderabad',
+          toStation: selectedTrain?.toKey || 'new_delhi',
+          viaStations: viaAudioKeys,
+          skippedStations: skippedAudioKeys,
+          coaches: committedCoaches,
+          spotCoach: selectedSpotCoach,
+          coachPlacement,
+          platform: platNumber,
+          oldPlatform: oldPlatNumber,
+          status: statusKey,
+          isUrgent,
+          delayHours: delayInfo?.delayHours || 0,
+          delayMinutes: delayInfo?.delayMinutes || 0,
+          depHours: customHours || scheduledHours || '06',
+          depMins: customMins || scheduledMins || '45',
+        });
+
+        // Strip opening and closing mic_chirp from individual language sequences
+        const contentClips = langSeq.filter((f) => {
+          const path = typeof f === 'string' ? f : (f?.src || '');
+          return path !== '/audio_assets/mic_chirp.mp3';
+        });
+
+        if (idx > 0) {
+          // Natural CRIS RDSO key-tone transition between languages
+          structuredSequence.push({
+            src: '/audio_assets/mic_chirp.mp3',
+            isChirp: true,
+            lang: null,
+          });
+        }
+
+        contentClips.forEach((clip) => {
+          if (clip && typeof clip === 'object' && typeof clip.pauseMs === 'number') {
+            structuredSequence.push({
+              pauseMs: clip.pauseMs,
+              lang: langCode,
+            });
+            return;
+          }
+          const path = typeof clip === 'string' ? clip : (clip?.src || '');
+          structuredSequence.push({
+            src: path,
+            lang: langCode,
+          });
         });
       });
-    });
+    }
 
     structuredSequence.push({
       src: '/audio_assets/mic_chirp.mp3',
@@ -1900,7 +2074,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       lang: null,
     });
 
-    const onProgress = ({ activeLang, langProgress }) => {
+    const onProgress = ({ activeLang, langProgress, current, total }) => {
       const now = performance.now();
       if (now - lastProgressUpdateRef.current > 30) {
         lastProgressUpdateRef.current = now;
@@ -1908,15 +2082,37 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
           activeLang,
           langProgress: { ...langProgress },
         });
+        if (selectedCategory === 'commercial' && typeof total === 'number' && total > 0) {
+          setCommercialPlaybackTime({
+            current: Math.min(total, current || 0),
+            total,
+          });
+        }
       }
     };
 
     const onEnded = () => {
       setIsBroadcastingActive(false);
       const allDone = {};
-      langs.forEach((l) => { allDone[l] = 1.0; });
+      playedLangs.forEach((l) => { allDone[l] = 1.0; });
       setBroadcastProgress({ activeLang: null, langProgress: allDone });
+      if (selectedCategory === 'commercial') {
+        setCommercialPlaybackTime((prev) => ({ ...prev, current: prev.total }));
+      }
     };
+
+    if (selectedCategory === 'movement' && selectedTrain?.no) {
+      setLiveTrainOverrides((prev) => ({
+        ...prev,
+        [selectedTrain.no]: {
+          phase: selectedPhase,
+          platform: selectedPlatform,
+          delayHours: delayInfo?.delayHours || 0,
+          delayMinutes: delayInfo?.delayMinutes || 0,
+          etaTime: `${String(customHours || scheduledHours || '06').padStart(2, '0')}:${String(customMins || scheduledMins || '45').padStart(2, '0')}`,
+        },
+      }));
+    }
 
     const onError = (err) => {
       console.warn('Railway PA Announcement Error:', err);
@@ -1937,11 +2133,17 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     }
 
     setBroadcastProgress({ activeLang: null, langProgress: {} });
+    if (selectedCategory === 'commercial') {
+      setCommercialPlaybackTime({
+        current: 0,
+        total: activeCommercialAd?.durationSec || 17,
+      });
+    }
     setIsBroadcastingActive(true);
 
     railwayPlayerRef.current.play({
       sequence: structuredSequence,
-      withChime: true,
+      withChime: selectedCategory !== 'commercial',
       withAmbience: true,
       withChirp: false,
     }).catch((err) => {
@@ -2140,6 +2342,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const stationServingTrains = useMemo(
+    () => RAILWAY_TRAINS.filter((t) => doesTrainServeStation(t, selectedStation)),
+    [selectedStation]
+  );
+
   const filteredStations = RAILWAY_JUNCTIONS.filter(
     (s) =>
       s.name.toLowerCase().includes(stationSearchQuery.toLowerCase()) ||
@@ -2268,7 +2475,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             <div className="w-full bg-black border border-zinc-800 rounded-xl p-6 sm:p-8 flex flex-col">
             
             {/* Top Header: Station Name (Left) & Announcement Type Selector (Right) */}
-            <div className="relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className={`relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-opacity ${
+              isBroadcastingActive ? 'pointer-events-none opacity-60' : ''
+            }`}>
               
               {/* Station / Junction Selector Dropdown */}
               <div className="relative z-50" ref={stationDropdownRef}>
@@ -2454,9 +2663,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             setIsEditingRake(false);
                             setIsAddCoachOpen(false);
                             setEditingCoachIndex(null);
+                            setCommercialSearchQuery('');
                             setSelectedZones(
                               cat.id === 'coach'
                                 ? ['platform', 'concourse']
+                                : cat.id === 'security'
+                                ? ['all']
+                                : cat.id === 'commercial'
+                                ? ['concourse', 'lounges']
                                 : (PHASE_RECOMMENDED_ZONES[selectedPhase] || ['platform'])
                             );
                             setIsCategoryDropdownOpen(false);
@@ -2483,8 +2697,157 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             <div className="w-full h-px bg-zinc-800/80 my-5" />
 
             {/* Controls Section: 2-Column Input Grid (Wider Columns) */}
-            <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6 sm:gap-y-7 items-start">
+            <div className={`w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6 sm:gap-y-7 items-start transition-opacity ${
+              isBroadcastingActive ? 'pointer-events-none opacity-60' : ''
+            }`}>
               
+              {selectedCategory === 'commercial' ? (
+                <div className="col-span-1 lg:col-span-2 w-full">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3 select-none font-sans">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                        Commercial Ad Inventory
+                      </label>
+                      <span className="text-[11px] font-sans font-medium text-zinc-500">
+                        • {stationCommercialAds.length} {stationCommercialAds.length === 1 ? 'Slot' : 'Slots'} for {selectedStation.code}
+                      </span>
+                    </div>
+
+                    {stationCommercialAds.length > 0 && (
+                      <input
+                        type="text"
+                        placeholder="Search brand, sponsor or language..."
+                        value={commercialSearchQuery}
+                        onChange={(e) => setCommercialSearchQuery(e.target.value)}
+                        className="h-8 w-full sm:w-64 px-3 rounded-lg bg-transparent border border-white/20 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-white/50 font-sans"
+                      />
+                    )}
+                  </div>
+
+                  {filteredCommercialAds.length > 0 ? (
+                    <div className="max-h-[250px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 w-full">
+                      {filteredCommercialAds.map((ad) => {
+                        const isSelected = activeCommercialAd?.id === ad.id;
+                        return (
+                          <button
+                            key={ad.id}
+                            type="button"
+                            onClick={() => {
+                              stopActiveBroadcast();
+                              setSelectedCommercialId(ad.id);
+                              setCommercialPlaybackTime({ current: 0, total: ad.durationSec || 17 });
+                            }}
+                            className={`px-4 py-3.5 rounded-lg border text-left transition-colors cursor-pointer select-none flex items-start gap-3 bg-transparent ${
+                              isSelected
+                                ? 'border-white'
+                                : 'border-white/20 hover:border-white/45'
+                            }`}
+                          >
+                            <span
+                              className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-zinc-600 bg-transparent'
+                              }`}
+                            >
+                              {isSelected && (
+                                <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                              )}
+                            </span>
+
+                            <div className="min-w-0 flex-1">
+                              <div className={`text-xs sm:text-[13px] font-sans leading-snug transition-colors ${
+                                isSelected ? 'text-white font-semibold' : 'text-zinc-200 font-medium'
+                              }`}>
+                                {ad.title}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 mt-1">
+                                <span className={`text-[11px] font-sans truncate ${
+                                  isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                                }`}>
+                                  {ad.sponsor} • {ad.langLabel}
+                                </span>
+                                <span className="text-[11px] font-sans font-medium text-zinc-400 shrink-0">
+                                  {ad.durationLabel}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="w-full rounded-lg border border-white/15 px-4 py-6 text-center text-xs text-zinc-400 font-sans">
+                      {stationCommercialAds.length === 0
+                        ? `No regional commercial ad slots loaded for ${selectedStation.name} (${selectedStation.languages.map((l) => l.toUpperCase()).join(' / ')}) yet.`
+                        : `No commercial ad matching "${commercialSearchQuery}".`}
+                    </div>
+                  )}
+                </div>
+              ) : selectedCategory === 'security' ? (
+                <div className="col-span-1 lg:col-span-2 w-full">
+                  <div className="h-6 flex items-center justify-between mb-2.5 select-none font-sans">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                      RPF / GRP Safety Alert Protocol (6 One-Click Broadcasts)
+                    </label>
+                    <span className="text-[11px] font-sans font-medium text-zinc-500">
+                      Station-Wide Public Safety Advisory
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 w-full">
+                    {SECURITY_ALERTS.map((alertItem) => {
+                      const isSelected = selectedSecurityAlert === alertItem.id;
+
+                      return (
+                        <button
+                          key={alertItem.id}
+                          type="button"
+                          onClick={() => {
+                            stopActiveBroadcast();
+                            setSelectedSecurityAlert(alertItem.id);
+                          }}
+                          className={`px-4 py-3.5 rounded-lg border text-left transition-colors cursor-pointer select-none flex items-start gap-3 bg-transparent ${
+                            isSelected
+                              ? 'border-white'
+                              : 'border-white/20 hover:border-white/45'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                              isSelected
+                                ? 'border-white bg-white text-black'
+                                : 'border-zinc-600 bg-transparent'
+                            }`}
+                          >
+                            {isSelected && (
+                              <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </span>
+
+                          <div className="min-w-0 flex-1">
+                            <div className={`text-xs sm:text-[13px] font-sans leading-snug transition-colors ${
+                              isSelected ? 'text-white font-semibold' : 'text-zinc-200 font-medium'
+                            }`}>
+                              {alertItem.title}
+                            </div>
+                            <div className={`text-[11px] font-sans mt-0.5 leading-snug transition-colors ${
+                              isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                            }`}>
+                              {alertItem.subtitle}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+              <>
               {/* Row 1 - Column 1: Train Selection Input */}
               <div className="relative z-30 w-full" ref={dropdownRef}>
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
@@ -2978,6 +3341,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   </div>
                 )}
               </div>
+              </>
+              )}
 
               {/* Row 3 - Column 1: Broadcast Languages (Automatic Flow based on Station Language Policy) */}
               <div className="w-full">
@@ -3300,7 +3665,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             Edit Mode • Broadcast Locked
                           </span>
                         ) : isRakeModified ? (
-                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border border-white/25 bg-zinc-900 text-zinc-300">
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border border-white/25 bg-transparent text-zinc-300">
                             CGDB Updated
                           </span>
                         ) : null}
@@ -3356,7 +3721,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             <button
                               type="button"
                               onClick={handleEnterRakeEdit}
-                              className="h-7 px-3 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-white/25 hover:border-white/50 text-[11px] font-sans font-medium text-white transition-colors cursor-pointer flex items-center gap-1.5"
+                              className="h-7 px-3 rounded-md bg-transparent border border-white/25 hover:border-white/50 text-[11px] font-sans font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5"
                             >
                               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <path d="M12 20h9" />
@@ -3389,10 +3754,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             <button
                               type="button"
                               onClick={() => handleOpenCoachEditor(null)}
-                              className={`h-7 px-2.5 rounded-md border text-[11px] font-sans transition-colors cursor-pointer ${
+                              className={`h-7 px-2.5 rounded-md border bg-transparent text-[11px] font-sans transition-colors cursor-pointer ${
                                 isAddCoachOpen && editingCoachIndex === null
-                                  ? 'bg-zinc-800 border-white/60 text-white font-medium'
-                                  : 'bg-transparent border-white/25 hover:border-white/50 text-zinc-200 hover:text-white'
+                                  ? 'border-white text-white font-medium'
+                                  : 'border-white/25 hover:border-white/50 text-zinc-200 hover:text-white'
                               }`}
                             >
                               + Add Coach
@@ -3442,14 +3807,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                               onDragOver={(e) => e.preventDefault()}
                               onDrop={() => handleDropDraftCoach(idx)}
                               onDragEnd={() => setDragCoachIdx(null)}
-                              className={`h-11 px-1.5 rounded-lg border text-xs font-sans shrink-0 flex items-center gap-1 select-none transition-colors ${
+                              className={`h-11 px-1.5 rounded-lg border bg-transparent text-xs font-sans shrink-0 flex items-center gap-1 select-none transition-colors ${
                                 dragCoachIdx === idx
-                                  ? 'opacity-45 border-white/60 bg-zinc-900'
+                                  ? 'opacity-45 border-white/60'
                                   : isEditedHere
-                                  ? 'border-white bg-zinc-900 text-white'
+                                  ? 'border-white text-white'
                                   : isEngine
-                                  ? 'border-white/45 bg-zinc-950 text-white'
-                                  : 'border-white/25 bg-zinc-950 text-zinc-200 hover:border-white/50'
+                                  ? 'border-white/45 text-white'
+                                  : 'border-white/25 text-zinc-200 hover:border-white/50'
                               }`}
                               title="Drag to reorder, click coach to change, or use < > / ×"
                             >
@@ -3699,7 +4064,45 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
             </div>
 
-            {/* Full-Width Station Display Board (PIDS Passenger Announcement Scripts) */}
+            {/* Commercial Mode: Clean Minimal Audio Spot Progress Bar (No Station Display Board Needed) */}
+            {selectedCategory === 'commercial' ? (
+              <div className="relative z-10 w-full mt-6 pt-5 border-t border-zinc-800/80 select-none animate-fadeIn">
+                <div className="rounded-lg border border-white/15 bg-transparent px-4 py-3.5 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-3 font-sans">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        isBroadcastingActive ? 'bg-sky-400 animate-pulse' : 'bg-zinc-600'
+                      }`} />
+                      <span className="text-xs sm:text-[13px] font-medium text-white truncate">
+                        {activeCommercialAd ? activeCommercialAd.title : 'No Commercial Ad Active'}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-sans font-medium text-zinc-400 shrink-0 tabular-nums">
+                      {(() => {
+                        const displayTotal = isBroadcastingActive || commercialPlaybackTime.current > 0
+                          ? commercialPlaybackTime.total
+                          : (activeCommercialAd?.durationSec || 0);
+                        const cur = Math.min(displayTotal, commercialPlaybackTime.current || 0);
+                        const isAtEnd = !isBroadcastingActive && cur >= displayTotal - 0.1 && displayTotal > 0;
+                        const fmt = (sec, roundMode) => {
+                          const totalS = roundMode ? Math.round(sec) : Math.floor(sec);
+                          return `${Math.floor(totalS / 60)}:${String(totalS % 60).padStart(2, '0')}`;
+                        };
+                        return `${fmt(cur, isAtEnd)} / ${fmt(displayTotal, true)}`;
+                      })()}
+                    </span>
+                  </div>
+                  <div className="w-full h-1 rounded-full bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-white transition-all duration-150"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, ((commercialPlaybackTime.current || 0) / (commercialPlaybackTime.total || 1)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="relative z-10 w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col gap-2.5 select-none animate-fadeIn">
               <div className="h-6 flex items-center justify-between mb-1 select-none font-sans">
                 <div className="flex items-center gap-2">
@@ -3729,6 +4132,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     coachGuidanceMode,
                     spotCoach: selectedSpotCoach,
                     coachPlacement,
+                    securityAlertId: selectedSecurityAlert,
                     viaStations: activeViaStations,
                     skippedStations: isDiverted ? skippedViaStations : [],
                     scheduledHours: customHours || scheduledHours || '06',
@@ -3748,6 +4152,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   const prog = broadcastProgress.langProgress?.[langCode] || 0;
                   const isActive = isBroadcastingActive && broadcastProgress.activeLang === langCode;
                   const isCompleted = prog >= 0.999;
+                  const audioPending = selectedCategory === 'security' && !hasSecurityAlertAudio(selectedSecurityAlert, langCode);
 
                   return (
                     <StationAnnouncementCard
@@ -3758,11 +4163,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                       progress={prog}
                       isActive={isActive}
                       isCompleted={isCompleted}
+                      audioPending={audioPending}
                     />
                   );
                 })}
               </div>
             </div>
+            )}
 
             {/* Bottom Action Bar: SaaS Level (Status Left, Primary Button Right) */}
             <div className="w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 select-none">
@@ -3792,6 +4199,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     ? 'Add at least 1 diverted alternate station to start announcement'
                     : isRakeEditLocked
                     ? 'Click Save & Update CGDB before broadcasting'
+                    : isCommercialMissingForStation
+                    ? `No commercial ad uploaded for ${selectedStation.name} languages yet`
                     : undefined
                 }
                 className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
@@ -3807,7 +4216,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                       <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
                       <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
                     </svg>
-                    <span>Stop Announcement</span>
+                    <span>{selectedCategory === 'commercial' ? 'Stop Commercial' : 'Stop Announcement'}</span>
                   </>
                 ) : isPlatformChangePending ? (
                   <span>Select New Platform</span>
@@ -3815,6 +4224,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   <span>Add Diverted Route</span>
                 ) : isRakeEditLocked ? (
                   <span>Save &amp; Update CGDB First</span>
+                ) : isCommercialMissingForStation ? (
+                  <span>No Regional Ad Slot</span>
                 ) : (
                   <>
                     <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -3822,7 +4233,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                       <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
                       <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
                     </svg>
-                    <span>Start Announcement</span>
+                    <span>{selectedCategory === 'commercial' ? 'Play Commercial Spot' : 'Start Announcement'}</span>
                   </>
                 )}
               </button>
@@ -3913,6 +4324,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             </div>
 
           </div>
+
+          {/* Full-Width Main Station LED Display Board (TADDB — Read-Only, Updates Only On Confirmed Broadcast Start) */}
+          <StationTaddbBoard
+            station={selectedStation}
+            trains={stationServingTrains}
+            trainTranslations={TRANSLATION_MAP.trains}
+            liveTrainOverrides={liveTrainOverrides}
+          />
 
         </div>
       ) : activeMode ? (
