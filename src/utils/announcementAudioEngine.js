@@ -83,6 +83,113 @@ export const PHRASE_ASSETS = {
   },
 };
 
+const KNOWN_COACH_LETTERS = new Set([
+  'A', 'AB', 'B', 'C', 'D', 'DL', 'DTC', 'E', 'EOG', 'H', 'HA', 'L', 'M', 'R', 'S',
+]);
+
+const COACH_TYPE_AUDIO = {
+  english: {
+    ENG: '/audio_assets/phrases/engine.mp3',
+    GEN: '/audio_assets/phrases/general.mp3',
+    GS: '/audio_assets/phrases/general.mp3',
+    PC: '/audio_assets/phrases/pantry_car.mp3',
+    GRD: '/audio_assets/phrases/guard.mp3',
+  },
+  hindi: {
+    ENG: '/audio_assets/phrases_hi/engine.mp3',
+    GEN: '/audio_assets/phrases_hi/general.mp3',
+    GS: '/audio_assets/phrases_hi/general.mp3',
+    PC: '/audio_assets/phrases_hi/pantry_car.mp3',
+    GRD: '/audio_assets/phrases_hi/guard.mp3',
+  },
+  telugu: {
+    ENG: '/audio_assets/phrases_te/engine.mp3',
+    GEN: '/audio_assets/phrases_te/general.mp3',
+    GS: '/audio_assets/phrases_te/general.mp3',
+    PC: '/audio_assets/phrases_te/pantry_car.mp3',
+    GRD: '/audio_assets/phrases_te/guard.mp3',
+  },
+  tamil: {
+    ENG: '/audio_assets/phrases_ta/engine.mp3',
+    GEN: '/audio_assets/phrases_ta/general.mp3',
+    GS: '/audio_assets/phrases_ta/general.mp3',
+    PC: '/audio_assets/phrases_ta/pantry_car.mp3',
+    GRD: '/audio_assets/phrases_ta/guard.mp3',
+  },
+  malayalam: {
+    ENG: '/audio_assets/phrases_ml/engine.mp3',
+    GEN: '/audio_assets/phrases_ml/general.mp3',
+    GS: '/audio_assets/phrases_ml/general.mp3',
+    PC: '/audio_assets/phrases_ml/pantry_car.mp3',
+    GRD: '/audio_assets/phrases_ml/guard.mp3',
+  },
+};
+
+function appendSingleCoachClips(sequence, rawCoach, language) {
+  const code = String(rawCoach || '').trim().toUpperCase();
+  if (!code) return;
+
+  const langMap = COACH_TYPE_AUDIO[language] || COACH_TYPE_AUDIO.english;
+  if (langMap[code]) {
+    sequence.push(langMap[code]);
+    return;
+  }
+
+  if (code === 'SLR') {
+    sequence.push('/audio_assets/coaches/S.mp3');
+    sequence.push('/audio_assets/coaches/L.mp3');
+    sequence.push('/audio_assets/coaches/R.mp3');
+    return;
+  }
+
+  if (KNOWN_COACH_LETTERS.has(code)) {
+    sequence.push(`/audio_assets/coaches/${code}.mp3`);
+    return;
+  }
+
+  const match = code.match(/^([A-Z]+?)(\d+)$/);
+  if (match) {
+    const [, prefix, numStr] = match;
+    if (KNOWN_COACH_LETTERS.has(prefix)) {
+      sequence.push(`/audio_assets/coaches/${prefix}.mp3`);
+    } else {
+      prefix.split('').forEach((ch) => {
+        if (KNOWN_COACH_LETTERS.has(ch)) {
+          sequence.push(`/audio_assets/coaches/${ch}.mp3`);
+        }
+      });
+    }
+    const numVal = parseInt(numStr, 10);
+    if (!isNaN(numVal) && numVal >= 0 && numVal <= 60) {
+      sequence.push(`/audio_assets/numbers_en/${numVal}.mp3`);
+    } else {
+      numStr.split('').forEach((d) => {
+        sequence.push(`/audio_assets/numbers_en/${d}.mp3`);
+      });
+    }
+    return;
+  }
+
+  code.split('').forEach((ch) => {
+    if (KNOWN_COACH_LETTERS.has(ch)) {
+      sequence.push(`/audio_assets/coaches/${ch}.mp3`);
+    }
+  });
+}
+
+function appendCoachPositionClips(sequence, coaches, language) {
+  const list = Array.isArray(coaches) && coaches.length > 0
+    ? coaches
+    : ['ENG', 'GS', 'S1', 'S2', 'B1', 'A1', 'GRD'];
+
+  list.forEach((coachCode, idx) => {
+    if (idx > 0) {
+      sequence.push({ pauseMs: 200 });
+    }
+    appendSingleCoachClips(sequence, coachCode, language);
+  });
+}
+
 /**
  * Builds the sequence of authentic MP3 file paths for the given announcement configuration.
  */
@@ -94,9 +201,12 @@ export function buildRailwayAudioSequence({
   toStation = 'new_delhi',
   viaStations = [],
   skippedStations = [],
+  coaches = [],
+  spotCoach = 'GS',
+  coachPlacement = 'front', // 'front' | 'rear'
   platform = '4',
   oldPlatform = '1',
-  status = 'arriving', // 'approaching' | 'arriving' | 'arrived' | 'ready_to_leave' | 'running_late' | 'cancelled' | 'platform_change'
+  status = 'arriving', // 'approaching' | 'arriving' | 'arrived' | 'ready_to_leave' | 'running_late' | 'cancelled' | 'platform_change' | 'coach_position' | 'coach_front_rear'
   isUrgent = false,
   delayHours = 0,
   delayMinutes = 15,
@@ -107,6 +217,7 @@ export function buildRailwayAudioSequence({
   const digits = String(trainNumber).replace(/\D/g, '').split('');
   const platNum = Math.min(24, Math.max(1, parseInt(platform, 10) || 1));
   const oldPlatNum = Math.min(24, Math.max(1, parseInt(oldPlatform, 10) || 1));
+  const isCoachAnnouncement = status === 'coach_position' || status === 'coach_front_rear';
 
   if (language === 'english') {
     // 1. Attention Please / Urgent Notice
@@ -129,20 +240,20 @@ export function buildRailwayAudioSequence({
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
 
-    // 5. From Station ("from Hyderabad") — omitted in Running Late / Platform Change / Diverted phases
-    if (fromStation && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    // 5. From Station ("from Hyderabad") — omitted in Running Late / Platform Change / Diverted / Coach Guidance
+    if (fromStation && !isCoachAnnouncement && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push('/audio_assets/phrases/from.mp3');
       sequence.push(`/audio_assets/stations/${fromStation}.mp3`);
     }
 
     // 6. To Station ("to New Delhi")
-    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (toStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push('/audio_assets/phrases/to.mp3');
       sequence.push(`/audio_assets/stations/${toStation}.mp3`);
     }
 
     // 6.1 Via Stations ("via Secunderabad, Bhopal, and Hazrat Nizamuddin")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
+    if (viaStations && viaStations.length > 0 && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       sequence.push('/audio_assets/phrases/via.mp3');
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
@@ -230,6 +341,21 @@ export function buildRailwayAudioSequence({
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases/has_been_cancelled.mp3');
       sequence.push('/audio_assets/phrases/inconvenience_regretted.mp3');
+    } else if (status === 'coach_position') {
+      sequence.push('/audio_assets/phrases/platform_number.mp3');
+      sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
+      sequence.push('/audio_assets/phrases/coach_position_from_engine_to_guard_is_as_follows.mp3');
+      sequence.push({ pauseMs: 180 });
+      appendCoachPositionClips(sequence, coaches, 'english');
+    } else if (status === 'coach_front_rear') {
+      sequence.push('/audio_assets/phrases/platform_number.mp3');
+      sequence.push(`/audio_assets/numbers_en/${platNum}.mp3`);
+      appendSingleCoachClips(sequence, spotCoach, 'english');
+      sequence.push(
+        coachPlacement === 'rear'
+          ? '/audio_assets/phrases/is_at_the_rear.mp3'
+          : '/audio_assets/phrases/is_at_the_front.mp3'
+      );
     }
 
     // 8. Thank you ("Thank you.") — omitted in Platform Change phase (ends with regret notice)
@@ -258,14 +384,14 @@ export function buildRailwayAudioSequence({
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
 
-    // 5. From Station ("हैदराबाद से चलकर") — omitted in Terminated / Running Late / Platform Change / Diverted
-    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    // 5. From Station ("हैदराबाद से चलकर") — omitted in Terminated / Running Late / Platform Change / Diverted / Coach Guidance
+    if (fromStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_hi/se_chalkar.mp3');
     }
 
     // 5.1 Via Stations ("सिकंदराबाद, भोपाल और हज़रत निज़ामुद्दीन के रास्ते")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
+    if (viaStations && viaStations.length > 0 && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_hi/aur.mp3');
@@ -276,7 +402,7 @@ export function buildRailwayAudioSequence({
     }
 
     // 6. To Station ("नई दिल्ली को जाने वाली")
-    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (toStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       const destFile = toStation === 'new_delhi' ? 'nai_dilli' : toStation;
       sequence.push(`/audio_assets/stations_hi_ml/${destFile}.mp3`);
       sequence.push('/audio_assets/phrases_hi/ko_jaane_wali.mp3');
@@ -369,6 +495,21 @@ export function buildRailwayAudioSequence({
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_hi/radd_kar_di_gayi_hai.mp3');
       sequence.push('/audio_assets/phrases_hi/huyi_asuvidha_ke_liye_humein_khed_hai.mp3');
+    } else if (status === 'coach_position') {
+      sequence.push('/audio_assets/phrases_hi/platform_sankhya_core.mp3');
+      sequence.push(`/audio_assets/numbers_hi/${platNum}.mp3`);
+      sequence.push('/audio_assets/phrases_hi/engine_se_guard_tak_kochon_ki_sthiti.mp3');
+      sequence.push({ pauseMs: 180 });
+      appendCoachPositionClips(sequence, coaches, 'hindi');
+    } else if (status === 'coach_front_rear') {
+      sequence.push('/audio_assets/phrases_hi/platform_sankhya_core.mp3');
+      sequence.push(`/audio_assets/numbers_hi/${platNum}.mp3`);
+      appendSingleCoachClips(sequence, spotCoach, 'hindi');
+      sequence.push(
+        coachPlacement === 'rear'
+          ? '/audio_assets/phrases_hi/peeche_ki_or_hai.mp3'
+          : '/audio_assets/phrases_hi/aage_ki_or_hai.mp3'
+      );
     }
 
     // 8. Dhanyawaad ("धन्यवाद।") — omitted in Platform Change
@@ -395,14 +536,14 @@ export function buildRailwayAudioSequence({
     // 4. Train Name ("తెలంగాణ ఎక్స్‌ప్రెస్")
     sequence.push(`/audio_assets/trains_te/${trainKey}.mp3`);
 
-    // 5. From Station ("హైదరాబాద్ నుండి") — omitted in Terminated / Running Late / Platform Change / Diverted
-    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    // 5. From Station ("హైదరాబాద్ నుండి") — omitted in Terminated / Running Late / Platform Change / Diverted / Coach Guidance
+    if (fromStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_te/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_te/nundi.mp3');
     }
 
     // 5.1 Via Stations ("సికింద్రాబాద్, భోపాల్ మరియు హజ్రత్ నిజాముద్దీన్ మీదుగా")
-    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
+    if (viaStations && viaStations.length > 0 && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_te/mariyu.mp3');
@@ -413,7 +554,7 @@ export function buildRailwayAudioSequence({
     }
 
     // 6. To Station ("న్యూఢిల్లీ వరకు వెళ్ళునది")
-    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (toStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_te/${toStation}.mp3`);
       sequence.push('/audio_assets/phrases_te/varaku.mp3');
       sequence.push('/audio_assets/phrases_te/vellunadi.mp3');
@@ -511,6 +652,23 @@ export function buildRailwayAudioSequence({
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_te/raddu_cheyabadinadi.mp3');
       sequence.push('/audio_assets/phrases_te/prayaanikulaku_kaligina_asaukaryaaniki_chintistunnamu.mp3');
+    } else if (status === 'coach_position') {
+      const safePlat = Math.min(24, Math.max(1, platNum));
+      sequence.push(`/audio_assets/platforms_te/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_te/number_platform.mp3');
+      sequence.push('/audio_assets/phrases_te/engine_nundi_guard_varaku_bogila_kramam.mp3');
+      sequence.push({ pauseMs: 180 });
+      appendCoachPositionClips(sequence, coaches, 'telugu');
+    } else if (status === 'coach_front_rear') {
+      const safePlat = Math.min(24, Math.max(1, platNum));
+      sequence.push(`/audio_assets/platforms_te/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_te/number_platform.mp3');
+      appendSingleCoachClips(sequence, spotCoach, 'telugu');
+      sequence.push(
+        coachPlacement === 'rear'
+          ? '/audio_assets/phrases_te/venuka_bhagamlo_unnadi.mp3'
+          : '/audio_assets/phrases_te/mundu_bhagamlo_unnadi.mp3'
+      );
     }
 
     // 8. Closing: Dhanyavaadamulu ("ధన్యవాదములు.") — omitted in Platform Change
@@ -529,11 +687,11 @@ export function buildRailwayAudioSequence({
       sequence.push(`/audio_assets/digits_ta/${d}.mp3`);
     });
     sequence.push(`/audio_assets/trains_ta/${trainKey}.mp3`);
-    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (fromStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_ta/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_ta/ilirundhu.mp3');
     }
-    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
+    if (viaStations && viaStations.length > 0 && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey, idx) => {
         if (idx === viaStations.length - 1 && viaStations.length > 1) {
           sequence.push('/audio_assets/phrases_ta/matrum.mp3');
@@ -542,7 +700,7 @@ export function buildRailwayAudioSequence({
       });
       sequence.push('/audio_assets/phrases_ta/sellum_vazhiyaaga.mp3');
     }
-    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (toStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_ta/${toStation}.mp3`);
     }
     const safePlat = Math.min(24, Math.max(1, platNum));
@@ -628,6 +786,21 @@ export function buildRailwayAudioSequence({
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_ta/raththu_seiyyappattulladhu.mp3');
       sequence.push('/audio_assets/phrases_ta/eerpattra_shiramaththirku_varundhugirom.mp3');
+    } else if (status === 'coach_position') {
+      sequence.push('/audio_assets/phrases_ta/nadaimedai_en.mp3');
+      sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ta/engine_muthal_guard_varai_pettigalin_varisai.mp3');
+      sequence.push({ pauseMs: 180 });
+      appendCoachPositionClips(sequence, coaches, 'tamil');
+    } else if (status === 'coach_front_rear') {
+      sequence.push('/audio_assets/phrases_ta/nadaimedai_en.mp3');
+      sequence.push(`/audio_assets/platforms_ta/${safePlat}.mp3`);
+      appendSingleCoachClips(sequence, spotCoach, 'tamil');
+      sequence.push(
+        coachPlacement === 'rear'
+          ? '/audio_assets/phrases_ta/pinpaguthiyil_ulladhu.mp3'
+          : '/audio_assets/phrases_ta/munpaguthiyil_ulladhu.mp3'
+      );
     }
     if (status !== 'platform_change') {
       sequence.push('/audio_assets/phrases_ta/nandri.mp3');
@@ -646,17 +819,17 @@ export function buildRailwayAudioSequence({
     if (TRAIN_ASSETS[trainKey]) {
       sequence.push(TRAIN_ASSETS[trainKey].file);
     }
-    if (fromStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (fromStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${fromStation}.mp3`);
       sequence.push('/audio_assets/phrases_ml/muthal.mp3');
     }
-    if (viaStations && viaStations.length > 0 && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
+    if (viaStations && viaStations.length > 0 && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted' && status !== 'cancelled') {
       viaStations.forEach((vKey) => {
         sequence.push(`/audio_assets/stations_hi_ml/${vKey}.mp3`);
       });
       sequence.push('/audio_assets/phrases_ml/vazhi.mp3');
     }
-    if (toStation && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
+    if (toStation && !isCoachAnnouncement && status !== 'terminated' && status !== 'running_late' && status !== 'platform_change' && status !== 'diverted') {
       sequence.push(`/audio_assets/stations_hi_ml/${toStation}.mp3`);
       sequence.push('/audio_assets/phrases_ml/vare_pokunna.mp3');
     }
@@ -741,6 +914,21 @@ export function buildRailwayAudioSequence({
     } else if (status === 'cancelled') {
       sequence.push('/audio_assets/phrases_ml/raddhaakkiyirikkunnu.mp3');
       sequence.push('/audio_assets/phrases_ml/yaathrakkaarkkundaya_asowkaryathil_khedikkunnu.mp3');
+    } else if (status === 'coach_position') {
+      sequence.push(`/audio_assets/platforms_ml/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ml/platformilekku_varunnathaanu.mp3');
+      sequence.push('/audio_assets/phrases_ml/engine_muthal_guard_vare_coach_kramam.mp3');
+      sequence.push({ pauseMs: 180 });
+      appendCoachPositionClips(sequence, coaches, 'malayalam');
+    } else if (status === 'coach_front_rear') {
+      sequence.push(`/audio_assets/platforms_ml/${safePlat}.mp3`);
+      sequence.push('/audio_assets/phrases_ml/platformilekku_varunnathaanu.mp3');
+      appendSingleCoachClips(sequence, spotCoach, 'malayalam');
+      sequence.push(
+        coachPlacement === 'rear'
+          ? '/audio_assets/phrases_ml/pinbhagathaanu.mp3'
+          : '/audio_assets/phrases_ml/munbhagathaanu.mp3'
+      );
     }
     if (status !== 'platform_change') {
       sequence.push('/audio_assets/phrases_ml/nanni.mp3');
@@ -762,6 +950,10 @@ export function buildRailwayAudioSequence({
 export async function calculateSequenceDuration(filePaths) {
   const promises = filePaths.map(src => {
     return new Promise((resolve) => {
+      if (src && typeof src === 'object' && typeof src.pauseMs === 'number') {
+        resolve(src.pauseMs / 1000);
+        return;
+      }
       const audioUrl = typeof src === 'string' ? src : (src?.src || '');
       const audio = new Audio();
       audio.preload = 'metadata';
@@ -888,6 +1080,8 @@ export class RailwayAnnouncementPlayer {
     this.totalDuration = 0;
     this.elapsedBefore = 0;
     this.animId = null;
+    this.pauseTimeout = null;
+    this.pauseStart = 0;
     this.sessionId = 0;
     this.langMeta = null;
   }
@@ -1001,6 +1195,19 @@ export class RailwayAnnouncementPlayer {
     }
 
     const item = this.sequence[this.currentIndex];
+    if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
+      const pauseDurationSec = item.pauseMs / 1000;
+      this.pauseStart = performance.now();
+      this.pauseTimeout = setTimeout(() => {
+        this.pauseTimeout = null;
+        if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+        this.elapsedBefore += (this.durations[this.currentIndex] || pauseDurationSec);
+        this.currentIndex++;
+        this._playNext(currentSessionId);
+      }, item.pauseMs);
+      return;
+    }
+
     const src = typeof item === 'string' ? item : (item?.src || '');
     const audio = new Audio(src);
     this.currentAudio = audio;
@@ -1054,7 +1261,9 @@ export class RailwayAnnouncementPlayer {
       const currentItem = this.sequence[this.currentIndex];
       const src = typeof currentItem === 'string' ? currentItem : (currentItem?.src || '');
       const activeLang = typeof currentItem === 'object' ? (currentItem?.lang || null) : null;
-      const currentClipTime = this.currentAudio ? this.currentAudio.currentTime : 0;
+      const currentClipTime = (currentItem && typeof currentItem === 'object' && typeof currentItem.pauseMs === 'number')
+        ? Math.min(currentItem.pauseMs / 1000, Math.max(0, (performance.now() - this.pauseStart) / 1000))
+        : (this.currentAudio ? this.currentAudio.currentTime : 0);
       const current = Math.min(this.totalDuration, this.elapsedBefore + currentClipTime);
 
       const langProgress = {};
@@ -1105,6 +1314,11 @@ export class RailwayAnnouncementPlayer {
     if (this.animId) {
       cancelAnimationFrame(this.animId);
       this.animId = null;
+    }
+
+    if (this.pauseTimeout) {
+      clearTimeout(this.pauseTimeout);
+      this.pauseTimeout = null;
     }
 
     if (this.currentAudio) {

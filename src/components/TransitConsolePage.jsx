@@ -789,6 +789,163 @@ const numberToMalayalamWords = (n) => {
   return u > 0 ? `${MALAYALAM_TENS_PREFIX[t]}${MALAYALAM_NUMBER_UNITS[u]}` : MALAYALAM_TENS_EXACT[t];
 };
 
+const COACH_STANDALONE_TYPES = ['ENG', 'GS', 'GEN', 'PC', 'SLR', 'EOG', 'DTC', 'GRD'];
+const COACH_NUMBERED_PREFIXES = ['S', 'B', 'A', 'H', 'D', 'C', 'E', 'DL', 'HA', 'AB', 'M'];
+const ALL_COACH_PREFIXES = [...COACH_STANDALONE_TYPES, ...COACH_NUMBERED_PREFIXES];
+
+const COACH_CLASS_RANK = {
+  ENG: 0,
+  DTC: 0,
+  DL: 3,
+  D: 4,
+  C: 5,
+  E: 6,
+  S: 7,
+  M: 8,
+  PC: 9,
+  B: 10,
+  AB: 11,
+  A: 12,
+  HA: 13,
+  H: 14,
+  GS: 15,
+  GEN: 15,
+  SLR: 16,
+  EOG: 16,
+  GRD: 17,
+};
+
+function parseCoachTypeInfo(code) {
+  const upper = String(code || '').trim().toUpperCase();
+  const match = upper.match(/^([A-Z]+?)(\d+)$/);
+  if (match) {
+    const prefix = match[1];
+    return {
+      code: upper,
+      group: prefix,
+      num: parseInt(match[2], 10),
+      rank: COACH_CLASS_RANK[prefix] ?? 15,
+    };
+  }
+  const normalizedGroup = upper === 'GEN' ? 'GS' : upper;
+  return {
+    code: upper,
+    group: normalizedGroup,
+    num: null,
+    rank: COACH_CLASS_RANK[upper] ?? 15,
+  };
+}
+
+/**
+ * Inserts a new coach next to coaches of its same class/type in real-time marshalling order.
+ */
+function insertCoachByType(rake, newCode) {
+  const list = [...rake];
+  const target = parseCoachTypeInfo(newCode);
+  if (list.length === 0) return [target.code];
+
+  // Collect matching indices of the same coach group
+  const matching = list
+    .map((c, idx) => ({ info: parseCoachTypeInfo(c), idx }))
+    .filter((item) => item.info.group === target.group);
+
+  if (matching.length > 0) {
+    // For front/rear symmetric types (GS/SLR/EOG), stay with the first contiguous block of that type
+    const firstBlock = [matching[0]];
+    for (let k = 1; k < matching.length; k++) {
+      if (matching[k].idx === matching[k - 1].idx + 1) {
+        firstBlock.push(matching[k]);
+      } else {
+        break;
+      }
+    }
+
+    if (target.num !== null) {
+      const numbered = matching.filter((m) => m.info.num !== null);
+      if (numbered.length > 0) {
+        const isDescending = numbered.length >= 2 && numbered[0].info.num > numbered[numbered.length - 1].info.num;
+        if (isDescending) {
+          const largerOrEqual = numbered.find((m) => target.num >= m.info.num);
+          const insertAt = largerOrEqual ? largerOrEqual.idx : numbered[numbered.length - 1].idx + 1;
+          list.splice(insertAt, 0, target.code);
+          return list;
+        }
+        const strictlySmaller = [...numbered].reverse().find((m) => m.info.num <= target.num);
+        const insertAt = strictlySmaller ? strictlySmaller.idx + 1 : numbered[0].idx;
+        list.splice(insertAt, 0, target.code);
+        return list;
+      }
+    }
+
+    const insertAt = firstBlock[firstBlock.length - 1].idx + 1;
+    list.splice(insertAt, 0, target.code);
+    return list;
+  }
+
+  // Brand-new coach class not yet in rake: place according to Indian Railways marshalling hierarchy
+  const engIdx = list.findIndex((c) => c === 'ENG' || c === 'DTC');
+  const isReversed = engIdx > Math.floor(list.length / 2);
+
+  if (target.group === 'GS') {
+    const firstNonLead = list.findIndex((c, idx) => idx > 0 && c !== 'SLR' && c !== 'EOG' && c !== 'ENG' && c !== 'DTC');
+    const insertAt = firstNonLead !== -1 ? firstNonLead : list.length;
+    list.splice(insertAt, 0, target.code);
+    return list;
+  }
+
+  if (isReversed) {
+    for (let i = 0; i < list.length; i++) {
+      const info = parseCoachTypeInfo(list[i]);
+      if (info.group === 'SLR' || info.group === 'EOG' || info.group === 'GRD') continue;
+      if (info.rank <= target.rank) {
+        list.splice(i, 0, target.code);
+        return list;
+      }
+    }
+    list.splice(Math.max(0, list.length - 1), 0, target.code);
+    return list;
+  }
+
+  // Normal Engine-first marshalling order (leading ENG / SLR / EOG / GS sit at rank 1 before reserved classes)
+  let seenReservedOrMid = false;
+  let insertAt = list.length;
+  for (let i = 0; i < list.length; i++) {
+    const info = parseCoachTypeInfo(list[i]);
+    if (info.group === 'ENG' || info.group === 'DTC') continue;
+    if (!seenReservedOrMid && (info.group === 'SLR' || info.group === 'EOG' || info.group === 'GS')) {
+      continue;
+    }
+    seenReservedOrMid = true;
+    if (info.rank > target.rank) {
+      insertAt = i;
+      break;
+    }
+  }
+  list.splice(insertAt, 0, target.code);
+  return list;
+}
+
+const COACH_TEXT_LABELS = {
+  ENG: { te: 'ఇంజిన్', hi: 'इंजन', en: 'Engine', ta: 'இன்ஜின்', ml: 'എഞ്ചിൻ' },
+  GEN: { te: 'జనరల్', hi: 'जनरल', en: 'General', ta: 'பொதுப் பெட்டி', ml: 'ജനറൽ' },
+  GS: { te: 'జనరల్', hi: 'जनरल', en: 'General', ta: 'பொதுப் பெட்டி', ml: 'ജനറൽ' },
+  PC: { te: 'పాంట్రీ కార్', hi: 'पैंट्री कार', en: 'Pantry Car', ta: 'பேன்ட்ரி கார்', ml: 'പാൻട്രി കാർ' },
+  GRD: { te: 'గార్డ్', hi: 'गार्ड', en: 'Guard', ta: 'கார்டு', ml: 'ഗാർഡ്' },
+};
+
+const formatCoachTextToken = (code, lang) => {
+  const upper = String(code || '').trim().toUpperCase();
+  if (!upper) return '';
+  if (COACH_TEXT_LABELS[upper]) {
+    return COACH_TEXT_LABELS[upper][lang] || COACH_TEXT_LABELS[upper].en;
+  }
+  const match = upper.match(/^([A-Z]+?)(\d+)$/);
+  if (match) {
+    return `${match[1]}-${match[2]}`;
+  }
+  return upper;
+};
+
 const OPENING_PHRASE = {
   te: { normal: 'ప్రయాణికులకు విజ్ఞప్తి.', urgent: 'అత్యవసర గమనిక.' },
   hi: { normal: 'यात्रीगण कृपया ध्यान दें।', urgent: 'आवश्यक सूचना।' },
@@ -799,9 +956,14 @@ const OPENING_PHRASE = {
 
 const generateAnnouncementText = (lang, {
   train,
+  coaches = null,
   platform,
   oldPlatform,
   phase,
+  category = 'movement',
+  coachGuidanceMode = 'full_rake',
+  spotCoach = 'GS',
+  coachPlacement = 'front',
   viaStations,
   skippedStations = [],
   scheduledHours = '06',
@@ -836,6 +998,51 @@ const generateAnnouncementText = (lang, {
   const mVal = parseInt(scheduledMins, 10) || 0;
   const dH = Math.max(0, parseInt(delayHours, 10) || 0);
   const dM = Math.max(0, parseInt(delayMinutes, 10) || 0);
+
+  if (category === 'coach') {
+    const coachTokens = (coaches && coaches.length > 0)
+      ? coaches
+      : (train.coaches && train.coaches.length > 0)
+      ? train.coaches
+      : ['ENG', 'GS', 'S1', 'S2', 'B1', 'A1', 'GRD'];
+    const coachListStr = coachTokens.map((c) => formatCoachTextToken(c, lang)).join(', ');
+    const spotLabel = formatCoachTextToken(spotCoach, lang);
+    const isRear = coachPlacement === 'rear';
+
+    if (coachGuidanceMode === 'front_rear') {
+      if (lang === 'te') {
+        return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${tePlatWord} నంబరు ప్లాట్‌ఫారమ్, ${spotLabel} ${isRear ? 'వెనుక భాగంలో ఉన్నది' : 'ముందు భాగంలో ఉన్నది'}. ధన్యవాదములు.`;
+      }
+      if (lang === 'hi') {
+        return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, प्लेटफार्म संख्या ${pfNum}, ${spotLabel} ${isRear ? 'पीछे की ओर है' : 'आगे की ओर है'}। धन्यवाद।`;
+      }
+      if (lang === 'en') {
+        return `May I have your attention please. Train number ${trainNo}, ${trainName}, platform number ${pfNum}. ${spotLabel} ${isRear ? 'is at the rear' : 'is at the front'}. Thank you.`;
+      }
+      if (lang === 'ta') {
+        return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, நடைமேடை எண் ${taPlatWord}, ${spotLabel} ${isRear ? 'பின்பகுதியில் உள்ளது' : 'முன்பகுதியில் உள்ளது'}. நன்றி.`;
+      }
+      if (lang === 'ml') {
+        return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${mlPlatWord} പ്ലാറ്റ്‌ഫോമിലേക്ക് വരുന്നതാണ്, ${spotLabel} ${isRear ? 'പിൻഭാഗത്താണ്' : 'മുൻഭാഗത്താണ്'}. നന്ദി.`;
+      }
+    }
+
+    if (lang === 'te') {
+      return `ప్రయాణికులకు విజ్ఞప్తి. రైలు నంబరు ${trainNo}, ${trainName}, ${tePlatWord} నంబరు ప్లాట్‌ఫారమ్, ఇంజిన్ నుండి గార్డ్ వరకు బోగీల క్రమం ఈ విధంగా ఉన్నది: ${coachListStr}. ధన్యవాదములు.`;
+    }
+    if (lang === 'hi') {
+      return `यात्रीगण कृपया ध्यान दें। गाड़ी संख्या ${trainNo}, ${trainName}, प्लेटफार्म संख्या ${pfNum}, इंजन से गार्ड तक कोचों की स्थिति इस प्रकार है: ${coachListStr}। धन्यवाद।`;
+    }
+    if (lang === 'en') {
+      return `May I have your attention please. Train number ${trainNo}, ${trainName}, platform number ${pfNum}. The coach position from engine to guard is as follows: ${coachListStr}. Thank you.`;
+    }
+    if (lang === 'ta') {
+      return `பயணிகளின் கவனத்திற்கு. வண்டி எண் ${trainNo}, ${trainName}, நடைமேடை எண் ${taPlatWord}, இன்ஜின் முதல் கார்டு வரை பெட்டிகளின் வரிசை பின்வருமாறு: ${coachListStr}. நன்றி.`;
+    }
+    if (lang === 'ml') {
+      return `യാത്രക്കാരുടെ ശ്രദ്ധയ്ക്ക്. ട്രെയിൻ നമ്പർ ${trainNo}, ${trainName}, ${mlPlatWord} പ്ലാറ്റ്‌ഫോമിലേക്ക് വരുന്നതാണ്, എഞ്ചിൻ മുതൽ ഗാർഡ് വരെയുള്ള കോച്ചുകളുടെ ക്രമം താഴെ പറയുന്നതാണ്: ${coachListStr}. നന്ദി.`;
+    }
+  }
 
   if (lang === 'te') {
     switch (phase) {
@@ -1166,6 +1373,19 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const [divertedAddedStations, setDivertedAddedStations] = useState([]);
   const [isDivertedDropdownOpen, setIsDivertedDropdownOpen] = useState(false);
   const [divertedSearchQuery, setDivertedSearchQuery] = useState('');
+  const [coachGuidanceMode, setCoachGuidanceMode] = useState('full_rake'); // 'full_rake' | 'front_rear'
+  const [selectedSpotCoach, setSelectedSpotCoach] = useState('GS');
+  const [coachPlacement, setCoachPlacement] = useState('front'); // 'front' | 'rear'
+  const [committedCoaches, setCommittedCoaches] = useState(() => [...(RAILWAY_TRAINS[0]?.coaches || [])]);
+  const [draftCoaches, setDraftCoaches] = useState(() => [...(RAILWAY_TRAINS[0]?.coaches || [])]);
+  const [isEditingRake, setIsEditingRake] = useState(false);
+  const [dragCoachIdx, setDragCoachIdx] = useState(null);
+  const [editingCoachIndex, setEditingCoachIndex] = useState(null);
+  const [isAddCoachOpen, setIsAddCoachOpen] = useState(false);
+  const [newCoachPrefix, setNewCoachPrefix] = useState('B');
+  const [newCoachNumber, setNewCoachNumber] = useState('1');
+  const [isCoachPrefixOpen, setIsCoachPrefixOpen] = useState(false);
+  const [isCoachNumberOpen, setIsCoachNumberOpen] = useState(false);
   const [selectedZones, setSelectedZones] = useState(PHASE_RECOMMENDED_ZONES['arrival']); // Auto recommended based on operational phase
   const [isBroadcastingActive, setIsBroadcastingActive] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState({
@@ -1178,6 +1398,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const categoryDropdownRef = useRef(null);
   const stationDropdownRef = useRef(null);
   const divertedDropdownRef = useRef(null);
+  const coachPrefixRef = useRef(null);
+  const coachNumberRef = useRef(null);
   const customMinsRef = useRef(null);
 
   // Stop any active audio broadcast on component unmount
@@ -1323,6 +1545,16 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setDivertedAddedStations([]);
     setIsDivertedDropdownOpen(false);
     setDivertedSearchQuery('');
+    const nextCoaches = [...(train.coaches || [])];
+    setCommittedCoaches(nextCoaches);
+    setDraftCoaches(nextCoaches);
+    setIsEditingRake(false);
+    setDragCoachIdx(null);
+    setEditingCoachIndex(null);
+    setIsAddCoachOpen(false);
+    if (nextCoaches.length > 0 && !nextCoaches.includes(selectedSpotCoach)) {
+      setSelectedSpotCoach(nextCoaches.includes('GS') ? 'GS' : (nextCoaches.find((c) => c !== 'ENG' && c !== 'DTC') || nextCoaches[0]));
+    }
   };
 
   const handleSelectStation = (station) => {
@@ -1374,12 +1606,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   // Operational Logic for Via Route Visibility:
   // VIA ON (Arrival, Halting): Regular Via Stations
   // DIVERTED: Dual Input (Regular Route skip [x] + New Alternate Diverted Stations)
-  const isViaRouteActive = ['arrival', 'halting', 'diverted'].includes(selectedPhase);
-  const isDiverted = selectedPhase === 'diverted';
+  const isMovementCategory = selectedCategory === 'movement';
+  const isViaRouteActive = isMovementCategory && ['arrival', 'halting', 'diverted'].includes(selectedPhase);
+  const isDiverted = isMovementCategory && selectedPhase === 'diverted';
   const regularViaStations = selectedTrain?.via || [];
   const remainingRegularVia = regularViaStations.filter((s) => !skippedViaStations.includes(s));
-  const isRegularViaVisible = selectedCategory === 'movement' && ['arrival', 'halting'].includes(selectedPhase) && regularViaStations.length > 0;
-  const isDivertedPanelVisible = selectedCategory === 'movement' && isDiverted;
+  const isRegularViaVisible = isMovementCategory && ['arrival', 'halting'].includes(selectedPhase) && regularViaStations.length > 0;
+  const isDivertedPanelVisible = isMovementCategory && isDiverted;
   const activeViaStations = isDiverted
     ? (divertedAddedStations.length > 0
         ? divertedAddedStations.map((s) => `${s.name} (${s.code})`)
@@ -1389,11 +1622,142 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   // Operational Logic: Platform change requires selecting a DIFFERENT PF; Diverted allows either skipping OR adding stations (with >=1 active route station)
   const rawAssignedPfNum = parseInt((selectedTrain?.platform || 'PF 1').replace(/\D/g, ''), 10) || 1;
   const assignedPlatform = rawAssignedPfNum <= selectedStation.platforms ? `PF ${rawAssignedPfNum}` : 'PF 1';
-  const isPlatformChangeActive = selectedPhase === 'platform_change';
+  const isPlatformChangeActive = isMovementCategory && selectedPhase === 'platform_change';
   const isPlatformChangePending = isPlatformChangeActive && selectedPlatform === assignedPlatform;
+  const isPlatformSelectable = isPlatformChangeActive || (selectedCategory === 'coach' && !isEditingRake);
   const hasDiversionAction = divertedAddedStations.length > 0 || skippedViaStations.length > 0;
   const isDivertedSelectionPending = isDiverted && (!hasDiversionAction || activeViaStations.length === 0);
-  const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending;
+  const isRakeEditLocked = selectedCategory === 'coach' && isEditingRake;
+  const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending || isRakeEditLocked;
+
+  const defaultTrainCoaches = selectedTrain?.coaches || [];
+  const isRakeModified = committedCoaches.length !== defaultTrainCoaches.length || committedCoaches.some((c, i) => c !== defaultTrainCoaches[i]);
+
+  const handleEnterRakeEdit = () => {
+    stopActiveBroadcast();
+    setDraftCoaches([...committedCoaches]);
+    setIsEditingRake(true);
+    setDragCoachIdx(null);
+    setEditingCoachIndex(null);
+    setIsAddCoachOpen(false);
+  };
+
+  const handleCancelRakeEdit = () => {
+    setDraftCoaches([...committedCoaches]);
+    setIsEditingRake(false);
+    setDragCoachIdx(null);
+    setEditingCoachIndex(null);
+    setIsAddCoachOpen(false);
+  };
+
+  const handleSaveRakeChanges = () => {
+    const cleaned = draftCoaches.length > 0 ? [...draftCoaches] : [...defaultTrainCoaches];
+    setCommittedCoaches(cleaned);
+    if (cleaned.length > 0 && !cleaned.includes(selectedSpotCoach)) {
+      setSelectedSpotCoach(cleaned.includes('GS') ? 'GS' : (cleaned.find((c) => c !== 'ENG' && c !== 'DTC') || cleaned[0]));
+    }
+    setIsEditingRake(false);
+    setDragCoachIdx(null);
+    setEditingCoachIndex(null);
+    setIsAddCoachOpen(false);
+  };
+
+  const handleResetDefaultRake = () => {
+    stopActiveBroadcast();
+    const def = [...defaultTrainCoaches];
+    if (isEditingRake) {
+      setDraftCoaches(def);
+    } else {
+      setCommittedCoaches(def);
+      setDraftCoaches(def);
+    }
+    if (def.length > 0 && !def.includes(selectedSpotCoach)) {
+      setSelectedSpotCoach(def.includes('GS') ? 'GS' : (def.find((c) => c !== 'ENG' && c !== 'DTC') || def[0]));
+    }
+  };
+
+  const handleReverseDraftRake = () => {
+    setDraftCoaches((prev) => [...prev].reverse());
+    setEditingCoachIndex(null);
+  };
+
+  const handleMoveDraftCoach = (idx, dir) => {
+    const targetIdx = idx + dir;
+    setDraftCoaches((prev) => {
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[targetIdx];
+      copy[targetIdx] = temp;
+      return copy;
+    });
+    setEditingCoachIndex(null);
+  };
+
+  const handleDropDraftCoach = (dropIdx) => {
+    if (dragCoachIdx === null || dragCoachIdx === dropIdx) {
+      setDragCoachIdx(null);
+      return;
+    }
+    setDraftCoaches((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(dragCoachIdx, 1);
+      copy.splice(dropIdx, 0, moved);
+      return copy;
+    });
+    setDragCoachIdx(null);
+    setEditingCoachIndex(null);
+  };
+
+  const handleRemoveDraftCoach = (idx) => {
+    setDraftCoaches((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((_, i) => i !== idx);
+    });
+    if (editingCoachIndex === idx) {
+      setEditingCoachIndex(null);
+      setIsAddCoachOpen(false);
+    }
+  };
+
+  const handleOpenCoachEditor = (idx = null) => {
+    if (idx !== null && draftCoaches[idx]) {
+      const code = draftCoaches[idx].toUpperCase();
+      if (COACH_STANDALONE_TYPES.includes(code)) {
+        setNewCoachPrefix(code);
+        setNewCoachNumber('1');
+      } else {
+        const m = code.match(/^([A-Z]+?)(\d+)$/);
+        if (m) {
+          setNewCoachPrefix(ALL_COACH_PREFIXES.includes(m[1]) ? m[1] : 'B');
+          setNewCoachNumber(String(Math.min(24, Math.max(1, parseInt(m[2], 10) || 1))));
+        } else {
+          setNewCoachPrefix('B');
+          setNewCoachNumber('1');
+        }
+      }
+      setEditingCoachIndex(idx);
+      setIsAddCoachOpen(true);
+    } else {
+      setEditingCoachIndex(null);
+      setIsAddCoachOpen((open) => !open);
+    }
+  };
+
+  const handleApplyCoachBuilder = () => {
+    const builtCode = COACH_STANDALONE_TYPES.includes(newCoachPrefix)
+      ? newCoachPrefix
+      : `${newCoachPrefix}${Math.min(24, Math.max(1, parseInt(newCoachNumber, 10) || 1))}`;
+
+    setDraftCoaches((prev) => {
+      if (editingCoachIndex !== null && editingCoachIndex >= 0 && editingCoachIndex < prev.length) {
+        return prev.map((c, i) => (i === editingCoachIndex ? builtCode : c));
+      }
+      return insertCoachByType(prev, builtCode);
+    });
+    setEditingCoachIndex(null);
+    setIsAddCoachOpen(false);
+  };
 
   const handleToggleSkipRegularVia = (stn) => {
     stopActiveBroadcast();
@@ -1425,9 +1789,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
     if (isBroadcastBlocked) return;
 
-    // Map operational railway phase to authentic CRIS audio sequence status
+    // Map category & operational railway phase to authentic CRIS audio sequence status
     let statusKey = 'arrival';
-    if (selectedPhase === 'approaching') statusKey = 'approaching';
+    if (selectedCategory === 'coach') {
+      statusKey = coachGuidanceMode === 'front_rear' ? 'coach_front_rear' : 'coach_position';
+    } else if (selectedPhase === 'approaching') statusKey = 'approaching';
     else if (selectedPhase === 'arrival') statusKey = 'arrival';
     else if (selectedPhase === 'halting') statusKey = 'halting';
     else if (selectedPhase === 'terminated') statusKey = 'terminated';
@@ -1484,6 +1850,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         toStation: selectedTrain?.toKey || 'new_delhi',
         viaStations: viaAudioKeys,
         skippedStations: skippedAudioKeys,
+        coaches: committedCoaches,
+        spotCoach: selectedSpotCoach,
+        coachPlacement,
         platform: platNumber,
         oldPlatform: oldPlatNumber,
         status: statusKey,
@@ -1510,6 +1879,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       }
 
       contentClips.forEach((clip) => {
+        if (clip && typeof clip === 'object' && typeof clip.pauseMs === 'number') {
+          structuredSequence.push({
+            pauseMs: clip.pauseMs,
+            lang: langCode,
+          });
+          return;
+        }
         const path = typeof clip === 'string' ? clip : (clip?.src || '');
         structuredSequence.push({
           src: path,
@@ -1752,6 +2128,12 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       }
       if (divertedDropdownRef.current && !divertedDropdownRef.current.contains(e.target)) {
         setIsDivertedDropdownOpen(false);
+      }
+      if (coachPrefixRef.current && !coachPrefixRef.current.contains(e.target)) {
+        setIsCoachPrefixOpen(false);
+      }
+      if (coachNumberRef.current && !coachNumberRef.current.contains(e.target)) {
+        setIsCoachNumberOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -2069,6 +2451,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             setIsBroadcastingActive(false);
                             setBroadcastProgress({ activeLang: null, langProgress: {} });
                             setSelectedCategory(cat.id);
+                            setIsEditingRake(false);
+                            setIsAddCoachOpen(false);
+                            setEditingCoachIndex(null);
+                            setSelectedZones(
+                              cat.id === 'coach'
+                                ? ['platform', 'concourse']
+                                : (PHASE_RECOMMENDED_ZONES[selectedPhase] || ['platform'])
+                            );
                             setIsCategoryDropdownOpen(false);
                           }}
                           className={`w-full px-3.5 py-3 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
@@ -2189,7 +2579,49 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 )}
               </div>
 
-              {/* Row 1 - Column 2: Operational Phase (2 Scrolling/Sliding Sets: 5 in Row 1, 4 in Row 2) */}
+              {/* Row 1 - Column 2: Operational Phase OR Coach Guidance Format */}
+              {selectedCategory === 'coach' ? (
+                <div className="w-full">
+                  <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                      Coach Guidance Format
+                    </label>
+                    <span className="text-[11px] text-zinc-500 font-normal font-sans">
+                      {coachGuidanceMode === 'front_rear' ? 'Single Coach Position' : 'Engine → Guard'}
+                    </span>
+                  </div>
+                  <div className="w-full h-11 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopActiveBroadcast();
+                        setCoachGuidanceMode('full_rake');
+                      }}
+                      className={`h-11 px-3 rounded-lg text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none flex items-center justify-center ${
+                        coachGuidanceMode === 'full_rake'
+                          ? 'bg-white text-black font-semibold border border-white shadow-sm'
+                          : 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal'
+                      }`}
+                    >
+                      Engine → Guard (Full Rake)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopActiveBroadcast();
+                        setCoachGuidanceMode('front_rear');
+                      }}
+                      className={`h-11 px-3 rounded-lg text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none flex items-center justify-center ${
+                        coachGuidanceMode === 'front_rear'
+                          ? 'bg-white text-black font-semibold border border-white shadow-sm'
+                          : 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal'
+                      }`}
+                    >
+                      Spot Coach (Front / Rear)
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <div className="w-full">
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
                   <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
@@ -2311,6 +2743,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Row 2 - Column 1: Assigned Platform (Dynamic based on selected Junction, Max 24) */}
               <div className="w-full">
@@ -2401,7 +2834,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                               type="button"
                               disabled={isPlatformChangeActive && isOriginalPfInChange}
                               onClick={() => {
-                                if (!isPlatformChangeActive || isOriginalPfInChange) return;
+                                if (!isPlatformSelectable || isOriginalPfInChange) return;
                                 stopActiveBroadcast();
                                 setSelectedPlatform(pf);
                               }}
@@ -2412,7 +2845,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                                     : 'bg-white text-black font-semibold border border-white shadow-sm'
                                   : isOriginalPfInChange
                                   ? 'bg-transparent border border-white/10 text-zinc-600 font-normal cursor-not-allowed'
-                                  : isPlatformChangeActive
+                                  : isPlatformSelectable
                                   ? 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal cursor-pointer'
                                   : 'bg-transparent border border-white/20 text-zinc-400 font-normal cursor-default'
                               }`}
@@ -2848,56 +3281,437 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 </div>
               )}
 
-              {/* Row 4: Coach Guidance Announcements -> Full-Width Train Coaches */}
-              {selectedCategory === 'coach' && (
-                <div className="col-span-1 lg:col-span-2 w-full">
-                  <div className="flex items-center justify-between mb-2 select-none font-sans">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                      Train Coaches (Rake Composition)
-                    </label>
-                    <span className="text-[11px] font-sans font-medium text-zinc-500">
-                      {selectedTrain?.coaches?.length || 0} Coaches
-                    </span>
-                  </div>
+              {/* Row 4: Coach Guidance Announcements -> Full-Width IPIS / CGDB Rake Editor */}
+              {selectedCategory === 'coach' && (() => {
+                const displayCoaches = isEditingRake ? draftCoaches : committedCoaches;
+                return (
+                  <div className="relative z-20 col-span-1 lg:col-span-2 w-full">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 mb-2.5 select-none font-sans">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                          Train Coaches (Engine → Guard Rake)
+                        </label>
+                        <span className="text-[11px] font-sans font-medium text-zinc-500">
+                          • {displayCoaches.length} Coaches
+                        </span>
+                        {isEditingRake ? (
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-sans font-medium px-2 py-0.5 rounded border border-amber-400/40 bg-amber-500/10 text-amber-300">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                            Edit Mode • Broadcast Locked
+                          </span>
+                        ) : isRakeModified ? (
+                          <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded border border-white/25 bg-zinc-900 text-zinc-300">
+                            CGDB Updated
+                          </span>
+                        ) : null}
+                      </div>
 
-                  {/* Horizontal Scrollable Coaches - Full Width across container */}
-                  <div 
-                    onWheel={(e) => {
-                      if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
-                    }}
-                    className="flex items-center gap-1.5 sm:gap-2 flex-nowrap overflow-x-auto no-scrollbar scroll-smooth h-11 w-full"
-                  >
-                    {selectedTrain?.coaches?.map((coach, idx) => {
-                      const isEngine = coach === 'ENG' || coach === 'DTC';
-                      const isAC = coach.startsWith('A') || coach.startsWith('B') || coach.startsWith('H') || coach.startsWith('E') || coach.startsWith('C');
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isEditingRake ? (
+                          <>
+                            {coachGuidanceMode === 'front_rear' && (
+                              <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-black border border-white/20">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    stopActiveBroadcast();
+                                    setCoachPlacement('front');
+                                  }}
+                                  className={`px-2.5 py-0.5 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                                    coachPlacement === 'front'
+                                      ? 'bg-white text-black font-semibold'
+                                      : 'text-zinc-400 hover:text-white'
+                                  }`}
+                                >
+                                  Front
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    stopActiveBroadcast();
+                                    setCoachPlacement('rear');
+                                  }}
+                                  className={`px-2.5 py-0.5 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                                    coachPlacement === 'rear'
+                                      ? 'bg-white text-black font-semibold'
+                                      : 'text-zinc-400 hover:text-white'
+                                  }`}
+                                >
+                                  Rear
+                                </button>
+                              </div>
+                            )}
 
-                      return (
-                        <div
-                          key={`${coach}-${idx}`}
-                          className={`h-11 px-3.5 rounded-lg bg-transparent border text-xs font-sans shrink-0 flex items-center justify-center select-none transition-colors ${
-                            isEngine
-                              ? 'border-white/40 text-white font-semibold'
-                              : isAC
-                              ? 'border-white/25 text-zinc-200 font-medium hover:border-white/50'
-                              : 'border-white/15 text-zinc-400 hover:border-white/35 font-normal'
-                          }`}
-                        >
-                          {coach}
+                            {isRakeModified && (
+                              <button
+                                type="button"
+                                onClick={handleResetDefaultRake}
+                                className="h-7 px-2.5 rounded-md bg-transparent border border-white/20 hover:border-white/50 text-[11px] font-sans text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                                title="Reset back to default NTES rake composition"
+                              >
+                                Reset Default
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={handleEnterRakeEdit}
+                              className="h-7 px-3 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-white/25 hover:border-white/50 text-[11px] font-sans font-medium text-white transition-colors cursor-pointer flex items-center gap-1.5"
+                            >
+                              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                              </svg>
+                              <span>Edit Rake</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleReverseDraftRake}
+                              className="h-7 px-2.5 rounded-md bg-transparent border border-white/25 hover:border-white/50 text-[11px] font-sans text-zinc-200 hover:text-white transition-colors cursor-pointer flex items-center gap-1"
+                              title="Reverse full coach order (e.g. engine reversal at junction)"
+                            >
+                              <span>⇄</span>
+                              <span>Reverse</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleResetDefaultRake}
+                              className="h-7 px-2.5 rounded-md bg-transparent border border-white/20 hover:border-white/50 text-[11px] font-sans text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                              title="Load master default rake"
+                            >
+                              Load Default
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCoachEditor(null)}
+                              className={`h-7 px-2.5 rounded-md border text-[11px] font-sans transition-colors cursor-pointer ${
+                                isAddCoachOpen && editingCoachIndex === null
+                                  ? 'bg-zinc-800 border-white/60 text-white font-medium'
+                                  : 'bg-transparent border-white/25 hover:border-white/50 text-zinc-200 hover:text-white'
+                              }`}
+                            >
+                              + Add Coach
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleCancelRakeEdit}
+                              className="h-7 px-2.5 rounded-md bg-transparent border border-white/20 hover:border-white/40 text-[11px] font-sans text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleSaveRakeChanges}
+                              className="h-7 px-3 rounded-md bg-white hover:bg-zinc-200 text-black text-[11px] font-sans font-semibold transition-colors cursor-pointer shadow-sm"
+                            >
+                              Save &amp; Update CGDB
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Horizontal Scrollable Coaches - Full Width across container */}
+                    <div 
+                      onWheel={(e) => {
+                        if (e.deltaY !== 0) e.currentTarget.scrollLeft += e.deltaY;
+                      }}
+                      className={`flex items-center gap-1.5 sm:gap-2 flex-nowrap overflow-x-auto no-scrollbar scroll-smooth min-h-[44px] w-full ${
+                        isEditingRake ? 'py-1' : ''
+                      }`}
+                    >
+                      {displayCoaches.map((coach, idx, arr) => {
+                        const isEngine = coach === 'ENG' || coach === 'DTC';
+                        const isAC = coach.startsWith('A') || coach.startsWith('B') || coach.startsWith('H') || coach.startsWith('E') || coach.startsWith('C');
+                        const isSpotActive = !isEditingRake && coachGuidanceMode === 'front_rear' && selectedSpotCoach === coach;
+                        const isEditedHere = isEditingRake && editingCoachIndex === idx;
+
+                        if (isEditingRake) {
+                          return (
+                            <div
+                              key={`${coach}-${idx}`}
+                              draggable
+                              onDragStart={() => setDragCoachIdx(idx)}
+                              onDragOver={(e) => e.preventDefault()}
+                              onDrop={() => handleDropDraftCoach(idx)}
+                              onDragEnd={() => setDragCoachIdx(null)}
+                              className={`h-11 px-1.5 rounded-lg border text-xs font-sans shrink-0 flex items-center gap-1 select-none transition-colors ${
+                                dragCoachIdx === idx
+                                  ? 'opacity-45 border-white/60 bg-zinc-900'
+                                  : isEditedHere
+                                  ? 'border-white bg-zinc-900 text-white'
+                                  : isEngine
+                                  ? 'border-white/45 bg-zinc-950 text-white'
+                                  : 'border-white/25 bg-zinc-950 text-zinc-200 hover:border-white/50'
+                              }`}
+                              title="Drag to reorder, click coach to change, or use < > / ×"
+                            >
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveDraftCoach(idx, -1)}
+                                className={`w-5 h-7 rounded flex items-center justify-center text-[11px] transition-colors ${
+                                  idx === 0 ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer'
+                                }`}
+                                aria-label={`Move ${coach} left`}
+                                title="Swap left"
+                              >
+                                ‹
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCoachEditor(idx)}
+                                className="px-1.5 h-7 rounded font-medium hover:bg-zinc-800/80 transition-colors cursor-pointer"
+                                title="Click to change coach type/number"
+                              >
+                                {coach}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === arr.length - 1}
+                                onClick={() => handleMoveDraftCoach(idx, 1)}
+                                className={`w-5 h-7 rounded flex items-center justify-center text-[11px] transition-colors ${
+                                  idx === arr.length - 1 ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer'
+                                }`}
+                                aria-label={`Move ${coach} right`}
+                                title="Swap right"
+                              >
+                                ›
+                              </button>
+                              <button
+                                type="button"
+                                disabled={arr.length <= 1}
+                                onClick={() => handleRemoveDraftCoach(idx)}
+                                className={`w-5 h-7 rounded flex items-center justify-center text-xs transition-colors ${
+                                  arr.length <= 1 ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer'
+                                }`}
+                                aria-label={`Detach ${coach}`}
+                                title="Temporary detach for today"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <button
+                            key={`${coach}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              if (coachGuidanceMode !== 'front_rear') return;
+                              stopActiveBroadcast();
+                              setSelectedSpotCoach(coach);
+                              setCoachPlacement(idx >= arr.length / 2 ? 'rear' : 'front');
+                            }}
+                            className={`h-11 px-3.5 rounded-lg text-xs font-sans shrink-0 flex items-center justify-center select-none transition-colors ${
+                              isSpotActive
+                                ? 'bg-white text-black border border-white font-semibold cursor-pointer shadow-sm'
+                                : isEngine
+                                ? `bg-transparent border border-white/40 text-white font-semibold ${coachGuidanceMode === 'front_rear' ? 'cursor-pointer hover:border-white/70' : 'cursor-default'}`
+                                : isAC
+                                ? `bg-transparent border border-white/25 text-zinc-200 font-medium ${coachGuidanceMode === 'front_rear' ? 'cursor-pointer hover:border-white/60' : 'hover:border-white/50 cursor-default'}`
+                                : `bg-transparent border border-white/15 text-zinc-400 font-normal ${coachGuidanceMode === 'front_rear' ? 'cursor-pointer hover:border-white/50 hover:text-white' : 'hover:border-white/35 cursor-default'}`
+                            }`}
+                          >
+                            {coach}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Inline Add / Edit Coach Strip */}
+                    {isEditingRake && isAddCoachOpen && (
+                      <div className="mt-2.5 p-2.5 rounded-lg bg-zinc-950 border border-white/20 flex flex-wrap items-center gap-2.5 font-sans">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                          {editingCoachIndex !== null ? `Change Coach #${editingCoachIndex + 1}:` : 'Add Coach:'}
+                        </span>
+
+                        {/* Custom Coach Type / Series Dropdown */}
+                        <div className="relative" ref={coachPrefixRef}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCoachPrefixOpen((o) => !o);
+                              setIsCoachNumberOpen(false);
+                            }}
+                            aria-label="Coach Prefix or Type"
+                            className="h-8 px-3 rounded-md bg-black border border-white/25 hover:border-white/50 text-xs text-white flex items-center gap-2 transition-colors cursor-pointer select-none"
+                          >
+                            <span className="text-zinc-400 text-[11px]">Type</span>
+                            <span className="font-semibold text-white">{newCoachPrefix}</span>
+                            <svg
+                              className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform duration-200 ${isCoachPrefixOpen ? 'rotate-180 text-white' : ''}`}
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <polyline points="6 9 12 15 18 9" />
+                            </svg>
+                          </button>
+
+                          {isCoachPrefixOpen && (
+                            <div className="absolute left-0 top-[calc(100%+6px)] w-64 rounded-lg bg-zinc-950 border border-white/25 shadow-[0_16px_40px_rgba(0,0,0,0.95)] z-50 p-2.5 flex flex-col gap-2.5">
+                              <div>
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1.5">
+                                  Standard Coaches
+                                </div>
+                                <div className="grid grid-cols-4 gap-1">
+                                  {COACH_STANDALONE_TYPES.map((t) => (
+                                    <button
+                                      key={t}
+                                      type="button"
+                                      onClick={() => {
+                                        setNewCoachPrefix(t);
+                                        setIsCoachPrefixOpen(false);
+                                      }}
+                                      className={`h-7 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                                        newCoachPrefix === t
+                                          ? 'bg-white text-black font-semibold'
+                                          : 'bg-black border border-white/15 text-zinc-300 hover:border-white/40 hover:text-white'
+                                      }`}
+                                    >
+                                      {t}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1.5">
+                                  Numbered Series
+                                </div>
+                                <div className="grid grid-cols-4 gap-1">
+                                  {COACH_NUMBERED_PREFIXES.map((p) => (
+                                    <button
+                                      key={p}
+                                      type="button"
+                                      onClick={() => {
+                                        setNewCoachPrefix(p);
+                                        setIsCoachPrefixOpen(false);
+                                      }}
+                                      className={`h-7 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                                        newCoachPrefix === p
+                                          ? 'bg-white text-black font-semibold'
+                                          : 'bg-black border border-white/15 text-zinc-300 hover:border-white/40 hover:text-white'
+                                      }`}
+                                    >
+                                      {p}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      );
-                    })}
+
+                        {/* Custom Coach Number (1-24) Dropdown */}
+                        {COACH_NUMBERED_PREFIXES.includes(newCoachPrefix) && (
+                          <div className="relative" ref={coachNumberRef}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsCoachNumberOpen((o) => !o);
+                                setIsCoachPrefixOpen(false);
+                              }}
+                              aria-label="Coach Number"
+                              className="h-8 px-3 rounded-md bg-black border border-white/25 hover:border-white/50 text-xs text-white flex items-center gap-2 transition-colors cursor-pointer select-none"
+                            >
+                              <span className="text-zinc-400 text-[11px]">No.</span>
+                              <span className="font-semibold text-white">{newCoachNumber}</span>
+                              <svg
+                                className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform duration-200 ${isCoachNumberOpen ? 'rotate-180 text-white' : ''}`}
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <polyline points="6 9 12 15 18 9" />
+                              </svg>
+                            </button>
+
+                            {isCoachNumberOpen && (
+                              <div className="absolute left-0 top-[calc(100%+6px)] w-56 rounded-lg bg-zinc-950 border border-white/25 shadow-[0_16px_40px_rgba(0,0,0,0.95)] z-50 p-2">
+                                <div className="grid grid-cols-6 gap-1">
+                                  {Array.from({ length: 24 }, (_, i) => String(i + 1)).map((n) => (
+                                    <button
+                                      key={n}
+                                      type="button"
+                                      onClick={() => {
+                                        setNewCoachNumber(n);
+                                        setIsCoachNumberOpen(false);
+                                      }}
+                                      className={`h-7 rounded text-[11px] font-sans transition-colors cursor-pointer ${
+                                        newCoachNumber === n
+                                          ? 'bg-white text-black font-semibold'
+                                          : 'bg-black border border-white/15 text-zinc-300 hover:border-white/40 hover:text-white'
+                                      }`}
+                                    >
+                                      {n}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCoachPrefixOpen(false);
+                            setIsCoachNumberOpen(false);
+                            handleApplyCoachBuilder();
+                          }}
+                          className="h-8 px-3 rounded-md bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          {editingCoachIndex !== null ? 'Update Coach' : '+ Add Coach'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCoachPrefixOpen(false);
+                            setIsCoachNumberOpen(false);
+                            setIsAddCoachOpen(false);
+                            setEditingCoachIndex(null);
+                          }}
+                          className="h-8 px-2.5 rounded-md border border-white/15 hover:border-white/40 text-xs text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
             </div>
 
             {/* Full-Width Station Display Board (PIDS Passenger Announcement Scripts) */}
             <div className="relative z-10 w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col gap-2.5 select-none animate-fadeIn">
               <div className="h-6 flex items-center justify-between mb-1 select-none font-sans">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                  Station Display Board
-                </label>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                    Station Display Board
+                  </label>
+                  {isRakeEditLocked && (
+                    <span className="text-[10px] font-sans font-medium text-amber-300 px-2 py-0.5 rounded border border-amber-400/35 bg-amber-500/10">
+                      CGDB Locked • Save Draft to Push
+                    </span>
+                  )}
+                </div>
                 <span className="text-[11px] font-sans font-medium text-zinc-500">
                   {selectedStation.code} • {selectedStation.policy}
                 </span>
@@ -2907,9 +3721,14 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 {(selectedStation.languages || ['te', 'hi', 'en']).map((langCode) => {
                   const text = generateAnnouncementText(langCode, {
                     train: selectedTrain,
+                    coaches: committedCoaches,
                     platform: selectedPlatform,
                     oldPlatform: selectedTrain?.platform || 'PF 1',
                     phase: selectedPhase,
+                    category: selectedCategory,
+                    coachGuidanceMode,
+                    spotCoach: selectedSpotCoach,
+                    coachPlacement,
                     viaStations: activeViaStations,
                     skippedStations: isDiverted ? skippedViaStations : [],
                     scheduledHours: customHours || scheduledHours || '06',
@@ -2971,6 +3790,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     ? `Select a different platform from ${assignedPlatform} to start announcement`
                     : isDivertedSelectionPending
                     ? 'Add at least 1 diverted alternate station to start announcement'
+                    : isRakeEditLocked
+                    ? 'Click Save & Update CGDB before broadcasting'
                     : undefined
                 }
                 className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
@@ -2992,6 +3813,8 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   <span>Select New Platform</span>
                 ) : isDivertedSelectionPending ? (
                   <span>Add Diverted Route</span>
+                ) : isRakeEditLocked ? (
+                  <span>Save &amp; Update CGDB First</span>
                 ) : (
                   <>
                     <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
