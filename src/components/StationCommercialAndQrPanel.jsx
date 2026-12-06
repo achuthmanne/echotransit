@@ -2,26 +2,66 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 
 /**
- * Generates an ISO-standard scannable QR code matrix (as flat boolean grid with quiet margin)
- * encoding the exact live junction route URL for camera scanning on phones.
+ * Generates an ISO-standard high-redundancy (ECC Level H, 30%) scannable QR code
+ * with clean custom finder eyes and a tight transparent cutout contoured for the center EchoTransit logo.
  */
 function buildScannableQrSvgData(urlText) {
   try {
-    const qr = QRCode.create(urlText, { errorCorrectionLevel: 'M' });
+    const qr = QRCode.create(urlText, { errorCorrectionLevel: 'H' });
     const size = qr.modules.size;
     const data = qr.modules.data;
-    const cells = [];
 
+    // public/logo.png is 626x210 (transparent PNG, ~2.981 aspect ratio)
+    // Maximize logo legibility (~54% width, ~18% height -> ~10.8% cutout) while staying well inside ECC H (30%) & away from col-6 timing line
+    const logoW = Math.min(size * 0.54, size - 15);
+    const logoH = logoW / (626 / 210);
+    const halfGrid = size / 2;
+
+    // Tight contoured clearance (~0.52 module halo) so QR dots hug the logo cleanly with zero box/bg
+    const rx = logoW / 2 + 0.52;
+    const ry = logoH / 2 + 0.52;
+
+    const isFinderModule = (r, c) =>
+      (r < 7 && c < 7) ||
+      (r < 7 && c >= size - 7) ||
+      (r >= size - 7 && c < 7);
+
+    const isInsideLogoHalo = (r, c) => {
+      const dx = Math.abs(c + 0.5 - halfGrid);
+      const dy = Math.abs(r + 0.5 - halfGrid);
+      if (dx > rx || dy > ry) return false;
+      return Math.pow(dx / rx, 3.2) + Math.pow(dy / ry, 3.2) <= 1;
+    };
+
+    const cells = [];
     for (let r = 0; r < size; r++) {
       for (let c = 0; c < size; c++) {
+        if (isFinderModule(r, c) || isInsideLogoHalo(r, c)) continue;
         if (data[r * size + c]) {
           cells.push({ r, c });
         }
       }
     }
-    return { size, cells };
+
+    const finders = [
+      { r: 0, c: 0 },
+      { r: 0, c: size - 7 },
+      { r: size - 7, c: 0 },
+    ];
+
+    return {
+      size,
+      cells,
+      finders,
+      logoBox: {
+        x: halfGrid - logoW / 2,
+        y: halfGrid - logoH / 2,
+        w: logoW,
+        h: logoH,
+      },
+    };
   } catch (e) {
-    return { size: 21, cells: [] };
+    return { size: 21, cells: [], finders: [], logoBox: null };
   }
 }
 
@@ -251,22 +291,45 @@ export default function StationCommercialAndQrPanel({
             >
               <svg
                 viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
-                className="w-40 h-40 sm:w-44 sm:h-44 block"
-                shapeRendering="crispEdges"
+                className="w-44 h-44 sm:w-48 sm:h-48 block"
                 role="img"
-                aria-label={`Scannable QR code for ${station?.name || stationCode}`}
+                aria-label={`Branded EchoTransit QR code for ${station?.name || stationCode}`}
               >
                 <rect width={viewBoxSize} height={viewBoxSize} fill="#ffffff" />
+
+                {/* Stylized High-Contrast Corner Finder Eyes */}
+                {qrSvgData.finders.map(({ r, c }) => (
+                  <g key={`finder-${r}-${c}`} transform={`translate(${c + quietPad}, ${r + quietPad})`}>
+                    <rect x={0} y={0} width={7} height={7} rx={1.45} fill="#09090b" />
+                    <rect x={1} y={1} width={5} height={5} rx={0.9} fill="#ffffff" />
+                    <rect x={2} y={2} width={3} height={3} rx={0.65} fill="#09090b" />
+                  </g>
+                ))}
+
+                {/* Crisp High-Contrast QR Data Modules */}
                 {qrSvgData.cells.map(({ r, c }) => (
                   <rect
                     key={`${r}-${c}`}
-                    x={c + quietPad}
-                    y={r + quietPad}
-                    width={1}
-                    height={1}
+                    x={c + quietPad + 0.04}
+                    y={r + quietPad + 0.04}
+                    width={0.92}
+                    height={0.92}
+                    rx={0.22}
                     fill="#09090b"
                   />
                 ))}
+
+                {/* Transparent EchoTransit Logo Directly Embedded in QR Formation (No Border / No Box) */}
+                {qrSvgData.logoBox && (
+                  <image
+                    href="/logo.png"
+                    x={qrSvgData.logoBox.x + quietPad}
+                    y={qrSvgData.logoBox.y + quietPad}
+                    width={qrSvgData.logoBox.w}
+                    height={qrSvgData.logoBox.h}
+                    preserveAspectRatio="xMidYMid meet"
+                  />
+                )}
               </svg>
             </div>
 
