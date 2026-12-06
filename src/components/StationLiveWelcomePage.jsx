@@ -55,6 +55,21 @@ function formatIstClock(ms) {
   }
 }
 
+function formatIstDate(ms) {
+  if (!ms) return '';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(ms));
+  } catch (e) {
+    return '';
+  }
+}
+
 function resolvePhaseLabel(item) {
   if (!item) return '';
   if (item.category === 'security') {
@@ -921,7 +936,7 @@ export default function StationLiveWelcomePage({ stationCode }) {
 
   return (
     <div
-      className="min-h-[100dvh] w-full bg-black text-white flex flex-col items-center px-6 pt-10 pb-20 select-none overflow-x-hidden antialiased"
+      className="min-h-[100dvh] w-full bg-black text-white flex flex-col items-center px-6 pt-5 sm:pt-7 pb-20 select-none overflow-x-hidden antialiased"
       style={{
         fontFamily: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
         colorScheme: 'dark',
@@ -946,11 +961,22 @@ export default function StationLiveWelcomePage({ stationCode }) {
       )}
 
       {/* PERSISTENT SHELL FOR STEP 2 & STEP 3:
-          Top Junction Title & Sticky Bottom Footer remain rock-steady while ONLY subtitle & middle content transition */}
+          Top Date/Time Strip, Junction Title & Sticky Bottom Footer remain rock-steady while ONLY subtitle & middle content transition */}
       {step !== 'welcome' && (
         <main className="w-full max-w-md flex-1 flex flex-col items-center">
+          {/* Top Edge Status Strip: Left Date & Right Live IST Time */}
+          <div className="w-full flex items-center justify-between gap-3 pb-3 mb-1 border-b border-zinc-800/80 font-inter tabular-nums text-xs font-medium tracking-wide shrink-0">
+            <span className="text-zinc-100">
+              {formatIstDate(liveClockTick.nowMs)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-white font-semibold">
+              <span>{formatIstClock(liveClockTick.nowMs)}</span>
+              <span className="text-[10px] font-medium text-zinc-300 uppercase">IST</span>
+            </span>
+          </div>
+
           {/* Persistent Top Junction Header — Locked Title Slot Height Across All Junctions */}
-          <header className={`w-full text-center shrink-0 ${step === 'ready' ? 'pt-1 pb-5' : 'pt-4 pb-8'}`}>
+          <header className={`w-full text-center shrink-0 ${step === 'ready' ? 'pt-2 pb-5' : 'pt-4 pb-8'}`}>
             <div className="w-full h-11 flex items-center justify-center">
               <AutoFitJunctionTitle
                 text={station.name}
