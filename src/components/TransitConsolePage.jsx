@@ -8,6 +8,7 @@ import {
 } from '../utils/announcementAudioEngine';
 import RailwayLedClock from './RailwayLedClock';
 import StationTaddbBoard from './StationTaddbBoard';
+import StationCommercialAndQrPanel from './StationCommercialAndQrPanel';
 
 const RAILWAY_TRAINS = [
   // 1. Telangana Express (HYB ⇄ NDLS)
@@ -1326,32 +1327,6 @@ const generateAnnouncementText = (lang, {
   return baseText;
 };
 
-const STATION_ACOUSTIC_FACILITIES = {
-  concourse: [
-    { id: 'concourse_main', name: 'MAIN CONCOURSE', type: 'concourse' },
-    { id: 'concourse_fob', name: 'FOOT OVERBRIDGE', type: 'concourse' },
-    { id: 'concourse_circulating', name: 'PASSENGER FOYER', type: 'concourse' },
-  ],
-  lounges: [
-    { id: 'lounge_ac', name: 'AC WAITING LOUNGE', type: 'lounges' },
-    { id: 'lounge_general', name: 'GENERAL WAITING HALL', type: 'lounges' },
-    { id: 'lounge_ladies', name: 'LADIES WAITING HALL', type: 'lounges' },
-    { id: 'lounge_executive', name: 'EXECUTIVE LOUNGE', type: 'lounges' },
-  ],
-};
-
-const PHASE_RECOMMENDED_ZONES = {
-  approaching: ['platform', 'concourse', 'lounges'],
-  arrival: ['platform', 'concourse'],
-  halting: ['platform'],
-  departure: ['platform'],
-  terminated: ['platform', 'concourse'],
-  delayed: ['lounges', 'concourse'],
-  platform_change: ['all'],
-  diverted: ['all'],
-  cancelled: ['all'],
-};
-
 const LANG_DISPLAY_NAMES = {
   te: 'TELUGU (తెలుగు)',
   hi: 'HINDI (हिन्दी)',
@@ -1446,6 +1421,156 @@ function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isAc
   );
 }
 
+const IST_TIME_FORMATTER_AUTO = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function getIstMinutesForAuto() {
+  const parts = IST_TIME_FORMATTER_AUTO.formatToParts(new Date());
+  const map = {};
+  parts.forEach((p) => { map[p.type] = p.value; });
+  return (parseInt(map.hour || '0', 10) || 0) * 60 + (parseInt(map.minute || '0', 10) || 0);
+}
+
+function parseHHMMToMinutes(hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return 0;
+  const [h, m] = hhmm.split(':');
+  return (parseInt(h, 10) || 0) * 60 + (parseInt(m, 10) || 0);
+}
+
+/**
+ * Builds an authentic CRIS/IPIS back-to-back automated station announcement cycle:
+ * Interleaves active/upcoming train movements, coach rake guidance, RPF safety alerts,
+ * and language-matched commercial audio+video spots while preserving manual overrides.
+ */
+function buildStationAutoQueue({ station, trains, commercialAds, securityAlerts, liveOverrides, customRakes }) {
+  if (!station) return [];
+  const stationLangs = station.languages || ['te', 'hi', 'en'];
+  const nowMin = getIstMinutesForAuto();
+
+  const sortedTrains = (trains || []).map((train) => {
+    const staMin = parseHHMMToMinutes(train.sta || '06:45');
+    let diffMin = staMin - nowMin;
+    if (diffMin < -60) diffMin += 1440;
+    if (diffMin >= 1380) diffMin -= 1440;
+    const hasOverride = Boolean(liveOverrides?.[train.no]?.isManual);
+    const tier = hasOverride || (diffMin >= -10 && diffMin <= 15) ? 0 : diffMin < -10 ? 2 : 1;
+    const sortDelta = diffMin < -10 ? diffMin + 1440 : diffMin;
+    return { train, diffMin, tier, sortDelta };
+  }).sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : a.sortDelta - b.sortDelta));
+
+  const activeTrains = sortedTrains.slice(0, Math.min(5, sortedTrains.length));
+  const readyAlerts = (securityAlerts || []).filter((alert) =>
+    stationLangs.some((l) => hasSecurityAlertAudio(alert.id, l))
+  );
+  const availableAds = [...(commercialAds || [])].sort((a, b) => (b.videoSrc ? 1 : 0) - (a.videoSrc ? 1 : 0));
+
+  const queue = [];
+  let alertCursor = 0;
+  let adCursor = 0;
+
+  activeTrains.forEach(({ train, diffMin }, idx) => {
+    const ov = liveOverrides?.[train.no] || null;
+    const coaches = customRakes?.[train.no] ? [...customRakes[train.no]] : [...(train.coaches || [])];
+
+    const rawPf = parseInt(((ov?.platform || train.platform || 'PF 1').replace(/\D/g, '')), 10) || 1;
+    const clampedPf = `PF ${Math.min(station.platforms || 10, Math.max(1, rawPf))}`;
+
+    const [schedH, schedM] = (train.sta || '06:45').split(':');
+    const scheduledHours = schedH || '06';
+    const scheduledMins = schedM || '45';
+
+    let phase = 'approaching';
+    if (ov?.phase) {
+      phase = ov.phase;
+    } else if (diffMin >= -10 && diffMin <= 0) {
+      phase = train.toKey === station.audioKey ? 'terminated' : 'arrival';
+    } else if (diffMin > 0 && diffMin <= 15) {
+      phase = 'approaching';
+    } else if (train.fromKey === station.audioKey) {
+      phase = 'departure';
+    } else {
+      phase = idx % 2 === 0 ? 'approaching' : 'arrival';
+    }
+
+    const [custH, custM] = (ov?.etaTime || train.sta || '06:45').split(':');
+    const phaseLabel =
+      LIVE_MOVEMENT_PHASES.find((p) => p.id === phase)?.label ||
+      ALERTS_EXCEPTIONS_PHASES.find((p) => p.id === phase)?.label ||
+      phase;
+
+    queue.push({
+      id: `mv-${train.no}-${idx}`,
+      category: 'movement',
+      train,
+      phase,
+      platform: clampedPf,
+      coaches,
+      scheduledHours,
+      scheduledMins,
+      customHours: ov ? (custH || scheduledHours) : scheduledHours,
+      customMins: ov ? (custM || scheduledMins) : scheduledMins,
+      delayHours: ov?.delayHours || 0,
+      delayMinutes: ov?.delayMinutes || 0,
+      skippedViaStations: ov?.skippedViaStations || [],
+      divertedAddedStations: ov?.divertedAddedStations || [],
+      isUrgent: phase === 'cancelled' || phase === 'platform_change' || phase === 'diverted',
+      shortLabel: `${train.no} ${train.name} • ${phaseLabel}`,
+    });
+
+    if (coaches.length > 2 && phase !== 'cancelled' && (idx % 2 === 0 || activeTrains.length <= 2)) {
+      queue.push({
+        id: `cg-${train.no}-${idx}`,
+        category: 'coach',
+        train,
+        phase: 'arrival',
+        platform: clampedPf,
+        coaches,
+        scheduledHours,
+        scheduledMins,
+        customHours: scheduledHours,
+        customMins: scheduledMins,
+        delayHours: 0,
+        delayMinutes: 0,
+        skippedViaStations: [],
+        divertedAddedStations: [],
+        coachGuidanceMode: 'full_rake',
+        isUrgent: false,
+        shortLabel: `${train.no} Coach Position`,
+      });
+    }
+
+    if ((idx % 2 === 1 || idx === activeTrains.length - 1) && readyAlerts.length > 0) {
+      const alert = readyAlerts[alertCursor % readyAlerts.length];
+      alertCursor += 1;
+      queue.push({
+        id: `sec-${alert.id}-${idx}`,
+        category: 'security',
+        securityAlertId: alert.id,
+        isUrgent: false,
+        shortLabel: `RPF Safety • ${alert.title}`,
+      });
+    }
+
+    if (availableAds.length > 0 && (idx % 2 === 0 || idx === activeTrains.length - 1)) {
+      const ad = availableAds[adCursor % availableAds.length];
+      adCursor += 1;
+      queue.push({
+        id: `ad-${ad.id}-${idx}`,
+        category: 'commercial',
+        commercialAd: ad,
+        isUrgent: false,
+        shortLabel: `Ad Spot • ${ad.sponsor}`,
+      });
+    }
+  });
+
+  return queue;
+}
+
 export default function TransitConsolePage({ onBackToLanding, activeMode, onSelectMode }) {
   const [selectedStation, setSelectedStation] = useState(RAILWAY_JUNCTIONS[0]); // Default: Secunderabad Junction (SC)
   const [isStationDropdownOpen, setIsStationDropdownOpen] = useState(false);
@@ -1464,7 +1589,6 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const [customMins, setCustomMins] = useState('45');
   const [platformPage, setPlatformPage] = useState(0); // 0: PF 1-8, 1: PF 9-16, 2: PF 17-24
   const [selectedLanguages, setSelectedLanguages] = useState(['te', 'hi', 'en']); // Native Telugu + Hindi + English all active by default
-  const [broadcastPriority, setBroadcastPriority] = useState('normal'); // 'normal' | 'high'
   const [skippedViaStations, setSkippedViaStations] = useState([]);
   const [divertedAddedStations, setDivertedAddedStations] = useState([]);
   const [isDivertedDropdownOpen, setIsDivertedDropdownOpen] = useState(false);
@@ -1486,8 +1610,18 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const [selectedCommercialId, setSelectedCommercialId] = useState(COMMERCIAL_ADS[0]?.id || '');
   const [commercialSearchQuery, setCommercialSearchQuery] = useState('');
   const [commercialPlaybackTime, setCommercialPlaybackTime] = useState({ current: 0, total: COMMERCIAL_ADS[0]?.durationSec || 17 });
+  const [commercialSyncState, setCommercialSyncState] = useState({
+    isPlaying: false,
+    adId: null,
+    adClipActive: false,
+    clipTime: 0,
+  });
   const [liveTrainOverrides, setLiveTrainOverrides] = useState({});
-  const [selectedZones, setSelectedZones] = useState(PHASE_RECOMMENDED_ZONES['arrival']); // Auto recommended based on operational phase
+  const [customTrainRakes, setCustomTrainRakes] = useState({});
+  const [systemMode, setSystemMode] = useState('manual'); // 'manual' | 'auto'
+  const [isAutoRunning, setIsAutoRunning] = useState(false);
+  const [autoStepIndex, setAutoStepIndex] = useState(0);
+  const [autoCooldownSec, setAutoCooldownSec] = useState(0);
   const [isBroadcastingActive, setIsBroadcastingActive] = useState(false);
   const [broadcastProgress, setBroadcastProgress] = useState({
     activeLang: null,
@@ -1495,6 +1629,12 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   });
   const lastProgressUpdateRef = useRef(0);
   const railwayPlayerRef = useRef(null);
+  const autoRunningRef = useRef(false);
+  const autoSessionRef = useRef(0);
+  const autoCooldownTimeoutRef = useRef(null);
+  const autoCooldownIntervalRef = useRef(null);
+  const autoStepIndexRef = useRef(0);
+  const autoQueueRef = useRef([]);
   const dropdownRef = useRef(null);
   const categoryDropdownRef = useRef(null);
   const stationDropdownRef = useRef(null);
@@ -1503,14 +1643,41 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const coachNumberRef = useRef(null);
   const customMinsRef = useRef(null);
 
-  // Stop any active audio broadcast on component unmount
+  const clearAutoTimers = () => {
+    if (autoCooldownTimeoutRef.current) {
+      clearTimeout(autoCooldownTimeoutRef.current);
+      autoCooldownTimeoutRef.current = null;
+    }
+    if (autoCooldownIntervalRef.current) {
+      clearInterval(autoCooldownIntervalRef.current);
+      autoCooldownIntervalRef.current = null;
+    }
+    setAutoCooldownSec(0);
+  };
+
+  // Stop any active audio broadcast and auto scheduler timers on unmount
   useEffect(() => {
     return () => {
+      autoSessionRef.current += 1;
+      autoRunningRef.current = false;
+      clearAutoTimers();
       if (railwayPlayerRef.current) {
         railwayPlayerRef.current.stop();
       }
     };
   }, []);
+
+  // Ensure commercial video sync state cleanly resets whenever any broadcast stops
+  useEffect(() => {
+    if (!isBroadcastingActive) {
+      setCommercialSyncState({
+        isPlaying: false,
+        adId: null,
+        adClipActive: false,
+        clipTime: 0,
+      });
+    }
+  }, [isBroadcastingActive]);
 
   // Dynamic platforms based on selected Junction (Max 24)
   const currentPlatforms = Array.from({ length: selectedStation.platforms }, (_, i) => `PF ${i + 1}`);
@@ -1523,82 +1690,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setIsBroadcastingActive(false);
     setBroadcastProgress({ activeLang: null, langProgress: {} });
     setSelectedPhase(phaseId);
-    const recommended = PHASE_RECOMMENDED_ZONES[phaseId];
-    if (recommended) {
-      setSelectedZones(recommended);
-    }
     // Lock platform strictly to assigned platform when not in platform_change
     if (phaseId !== 'platform_change' && selectedTrain) {
       setSelectedPlatform(selectedTrain.platform || 'PF 1');
     }
   };
-
-  const handleToggleZone = (zoneId) => {
-    if (zoneId === 'all') {
-      setSelectedZones(['all']);
-      return;
-    }
-
-    setSelectedZones((prev) => {
-      if (prev.includes('all')) {
-        return [zoneId];
-      }
-      if (prev.includes(zoneId)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((z) => z !== zoneId);
-      }
-      return [...prev, zoneId];
-    });
-  };
-
-  const isZonePillSelected = (zoneId) => {
-    if (zoneId === 'all') {
-      return selectedZones.includes('all');
-    }
-    if (selectedZones.includes('all')) {
-      return false;
-    }
-    return selectedZones.includes(zoneId);
-  };
-
-  // Dynamic audio broadcast zone cards routed strictly by selectedZones
-  const activeZoneCards = useMemo(() => {
-    const allPfCards = currentPlatforms.map((pfStr, idx) => ({
-      id: `pf_${idx + 1}`,
-      name: `PLATFORM ${idx + 1}`,
-      pfStr,
-      type: 'platform',
-    }));
-
-    if (selectedZones.includes('all')) {
-      return [
-        ...allPfCards,
-        ...STATION_ACOUSTIC_FACILITIES.concourse,
-        ...STATION_ACOUSTIC_FACILITIES.lounges,
-      ];
-    }
-
-    const cards = [];
-    if (selectedZones.includes('platform')) {
-      const targetPfCard = allPfCards.find((c) => c.pfStr === selectedPlatform) || {
-        id: `pf_${selectedPlatform.replace('PF ', '')}`,
-        name: `PLATFORM ${selectedPlatform.replace('PF ', '')}`,
-        pfStr: selectedPlatform,
-        type: 'platform',
-      };
-      cards.push(targetPfCard);
-    }
-    if (selectedZones.includes('concourse')) {
-      cards.push(...STATION_ACOUSTIC_FACILITIES.concourse);
-    }
-    if (selectedZones.includes('lounges')) {
-      cards.push(...STATION_ACOUSTIC_FACILITIES.lounges);
-    }
-
-    return cards;
-  }, [currentPlatforms, selectedZones, selectedPlatform]);
-
-  const isCardBroadcasting = () => isBroadcastingActive;
 
   const toggleLanguage = (id) => {
     if (railwayPlayerRef.current) {
@@ -1646,7 +1742,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setDivertedAddedStations([]);
     setIsDivertedDropdownOpen(false);
     setDivertedSearchQuery('');
-    const nextCoaches = [...(train.coaches || [])];
+    const nextCoaches = customTrainRakes[train.no]
+      ? [...customTrainRakes[train.no]]
+      : [...(train.coaches || [])];
     setCommittedCoaches(nextCoaches);
     setDraftCoaches(nextCoaches);
     setIsEditingRake(false);
@@ -1659,6 +1757,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   };
 
   const handleSelectStation = (station) => {
+    autoSessionRef.current += 1;
+    autoRunningRef.current = false;
+    setIsAutoRunning(false);
+    clearAutoTimers();
+    setAutoStepIndex(0);
+    autoStepIndexRef.current = 0;
+
     if (railwayPlayerRef.current) {
       railwayPlayerRef.current.stop();
     }
@@ -1763,8 +1868,24 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     stationCommercialAds[0] ||
     null;
 
+  const stationVideoAds = useMemo(
+    () => stationCommercialAds.filter((ad) => Boolean(ad.videoSrc)),
+    [stationCommercialAds]
+  );
+
+  const displayCommercialAd = useMemo(() => {
+    if (commercialSyncState.isPlaying && commercialSyncState.adId) {
+      return COMMERCIAL_ADS.find((ad) => ad.id === commercialSyncState.adId) || activeCommercialAd;
+    }
+    if (selectedCategory === 'commercial' && activeCommercialAd) {
+      return activeCommercialAd;
+    }
+    return stationCommercialAds.find((ad) => ad.videoSrc) || activeCommercialAd || COMMERCIAL_ADS[0];
+  }, [commercialSyncState.isPlaying, commercialSyncState.adId, selectedCategory, activeCommercialAd, stationCommercialAds]);
+
   const isCommercialMissingForStation = selectedCategory === 'commercial' && !activeCommercialAd;
   const isBroadcastBlocked = isPlatformChangePending || isDivertedSelectionPending || isRakeEditLocked || isCommercialMissingForStation;
+  const isEffectiveUrgent = selectedCategory === 'movement' && ['platform_change', 'diverted', 'cancelled'].includes(selectedPhase);
 
   const defaultTrainCoaches = selectedTrain?.coaches || [];
   const isRakeModified = committedCoaches.length !== defaultTrainCoaches.length || committedCoaches.some((c, i) => c !== defaultTrainCoaches[i]);
@@ -1789,6 +1910,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const handleSaveRakeChanges = () => {
     const cleaned = draftCoaches.length > 0 ? [...draftCoaches] : [...defaultTrainCoaches];
     setCommittedCoaches(cleaned);
+    if (selectedTrain?.no) {
+      setCustomTrainRakes((prev) => ({ ...prev, [selectedTrain.no]: cleaned }));
+    }
     if (cleaned.length > 0 && !cleaned.includes(selectedSpotCoach)) {
       setSelectedSpotCoach(cleaned.includes('GS') ? 'GS' : (cleaned.find((c) => c !== 'ENG' && c !== 'DTC') || cleaned[0]));
     }
@@ -1801,6 +1925,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const handleResetDefaultRake = () => {
     stopActiveBroadcast();
     const def = [...defaultTrainCoaches];
+    if (selectedTrain?.no) {
+      setCustomTrainRakes((prev) => {
+        const next = { ...prev };
+        delete next[selectedTrain.no];
+        return next;
+      });
+    }
     if (isEditingRake) {
       setDraftCoaches(def);
     } else {
@@ -1917,13 +2048,27 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   };
 
   // 100% Authentic CRIS RDSO Concatenative Audio Broadcast Engine Trigger
-  const handleStartAnnouncement = () => {
-    if (isBroadcastingActive) {
-      stopActiveBroadcast();
-      return;
-    }
+  const startBroadcastWithConfig = (cfg) => {
+    const category = cfg.category;
+    const train = cfg.train;
+    const phase = cfg.phase || 'arrival';
+    const coaches = cfg.coaches || [];
+    const platform = cfg.platform || 'PF 1';
+    const isUrgent = Boolean(cfg.isUrgent);
+    const langs = cfg.langs || selectedStation.languages || ['te', 'hi', 'en'];
+    const adSpot = cfg.commercialAd || null;
+    const secAlertId = cfg.securityAlertId || selectedSecurityAlert;
+    const isDiv = category === 'movement' && phase === 'diverted';
+    const stepSkipped = cfg.skippedViaStations || [];
+    const stepDivAdded = cfg.divertedAddedStations || [];
 
-    if (isBroadcastBlocked) return;
+    const regVia = train?.via || [];
+    const remRegVia = regVia.filter((s) => !stepSkipped.includes(s));
+    const effActiveVia = isDiv
+      ? (stepDivAdded.length > 0
+          ? stepDivAdded.map((s) => `${s.name} (${s.code})`)
+          : (stepSkipped.length > 0 ? remRegVia : []))
+      : (category === 'movement' && ['arrival', 'halting'].includes(phase) ? regVia : []);
 
     // Close any open popovers & lock console inputs for the duration of broadcast
     setIsStationDropdownOpen(false);
@@ -1933,36 +2078,33 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setIsCoachPrefixOpen(false);
     setIsCoachNumberOpen(false);
 
-    // Map category & operational railway phase to authentic CRIS audio sequence status
     let statusKey = 'arrival';
-    if (selectedCategory === 'coach') {
-      statusKey = coachGuidanceMode === 'front_rear' ? 'coach_front_rear' : 'coach_position';
-    } else if (selectedPhase === 'approaching') statusKey = 'approaching';
-    else if (selectedPhase === 'arrival') statusKey = 'arrival';
-    else if (selectedPhase === 'halting') statusKey = 'halting';
-    else if (selectedPhase === 'terminated') statusKey = 'terminated';
-    else if (selectedPhase === 'departure') statusKey = 'ready_to_leave';
-    else if (selectedPhase === 'delayed') statusKey = 'running_late';
-    else if (selectedPhase === 'cancelled') statusKey = 'cancelled';
-    else if (selectedPhase === 'platform_change') statusKey = 'platform_change';
-    else if (selectedPhase === 'diverted') statusKey = 'diverted';
+    if (category === 'coach') {
+      statusKey = (cfg.coachGuidanceMode || 'full_rake') === 'front_rear' ? 'coach_front_rear' : 'coach_position';
+    } else if (phase === 'approaching') statusKey = 'approaching';
+    else if (phase === 'arrival') statusKey = 'arrival';
+    else if (phase === 'halting') statusKey = 'halting';
+    else if (phase === 'terminated') statusKey = 'terminated';
+    else if (phase === 'departure') statusKey = 'ready_to_leave';
+    else if (phase === 'delayed') statusKey = 'running_late';
+    else if (phase === 'cancelled') statusKey = 'cancelled';
+    else if (phase === 'platform_change') statusKey = 'platform_change';
+    else if (phase === 'diverted') statusKey = 'diverted';
 
-    const isUrgent = broadcastPriority === 'high';
-    const platNumber = selectedPlatform.replace(/\D/g, '') || '1';
-    const oldPlatNumber = (selectedTrain?.platform || 'PF 1').replace(/\D/g, '') || '1';
+    const platNumber = platform.replace(/\D/g, '') || '1';
+    const oldPlatNumber = (train?.platform || 'PF 1').replace(/\D/g, '') || '1';
 
-    // Extract via audio keys strictly from active route (newly added alternate stations or remaining regular stations when skipped)
-    const viaAudioKeys = (isDiverted && divertedAddedStations.length > 0)
-      ? divertedAddedStations.map((s) => s.audioKey).filter(Boolean)
-      : activeViaStations.map((s) => {
+    const viaAudioKeys = (isDiv && stepDivAdded.length > 0)
+      ? stepDivAdded.map((s) => s.audioKey).filter(Boolean)
+      : effActiveVia.map((s) => {
           const match = s.match(/\(([A-Z]+)\)/);
           const code = match ? match[1] : s.trim().toUpperCase();
           const st = DIVERSION_STATION_OPTIONS.find((j) => j.code === code) || RAILWAY_JUNCTIONS.find((j) => j.code === code);
           return st ? st.audioKey : '';
         }).filter(Boolean);
 
-    const skippedAudioKeys = isDiverted
-      ? skippedViaStations.map((s) => {
+    const skippedAudioKeys = isDiv
+      ? stepSkipped.map((s) => {
           const match = s.match(/\(([A-Z]+)\)/);
           const code = match ? match[1] : s.trim().toUpperCase();
           const st = DIVERSION_STATION_OPTIONS.find((j) => j.code === code) || RAILWAY_JUNCTIONS.find((j) => j.code === code);
@@ -1970,8 +2112,6 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         }).filter(Boolean)
       : [];
 
-    // Build multi-lingual audio sequence across station's official priority languages
-    const langs = selectedStation.languages || ['te', 'hi', 'en'];
     const langKeyMap = {
       te: 'telugu',
       hi: 'hindi',
@@ -1985,15 +2125,15 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     ];
     let playedLangs = langs;
 
-    if (selectedCategory === 'commercial') {
-      if (!activeCommercialAd) return;
-      playedLangs = [activeCommercialAd.lang];
+    if (category === 'commercial') {
+      if (!adSpot) return;
+      playedLangs = [adSpot.lang];
       structuredSequence.push({
-        src: activeCommercialAd.src,
-        lang: activeCommercialAd.lang,
+        src: adSpot.src,
+        lang: adSpot.lang,
       });
-    } else if (selectedCategory === 'security') {
-      const readyLangs = langs.filter((l) => hasSecurityAlertAudio(selectedSecurityAlert, l));
+    } else if (category === 'security') {
+      const readyLangs = langs.filter((l) => hasSecurityAlertAudio(secAlertId, l));
       if (readyLangs.length === 0) return;
       playedLangs = readyLangs;
       readyLangs.forEach((langCode, idx) => {
@@ -2004,7 +2144,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             lang: null,
           });
         }
-        const clipPath = getSecurityAlertAudioClip(selectedSecurityAlert, langCode);
+        const clipPath = getSecurityAlertAudioClip(secAlertId, langCode);
         if (clipPath) {
           structuredSequence.push({
             src: clipPath,
@@ -2017,33 +2157,31 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         const langKey = langKeyMap[langCode] || 'english';
         const langSeq = buildRailwayAudioSequence({
           language: langKey,
-          trainNumber: selectedTrain?.no || '12723',
-          trainKey: selectedTrain?.trainKey || 'telangana_express',
-          fromStation: selectedTrain?.fromKey || 'hyderabad',
-          toStation: selectedTrain?.toKey || 'new_delhi',
+          trainNumber: train?.no || '12723',
+          trainKey: train?.trainKey || 'telangana_express',
+          fromStation: train?.fromKey || 'hyderabad',
+          toStation: train?.toKey || 'new_delhi',
           viaStations: viaAudioKeys,
           skippedStations: skippedAudioKeys,
-          coaches: committedCoaches,
-          spotCoach: selectedSpotCoach,
-          coachPlacement,
+          coaches,
+          spotCoach: cfg.spotCoach || 'GS',
+          coachPlacement: cfg.coachPlacement || 'front',
           platform: platNumber,
           oldPlatform: oldPlatNumber,
           status: statusKey,
           isUrgent,
-          delayHours: delayInfo?.delayHours || 0,
-          delayMinutes: delayInfo?.delayMinutes || 0,
-          depHours: customHours || scheduledHours || '06',
-          depMins: customMins || scheduledMins || '45',
+          delayHours: cfg.delayHours || 0,
+          delayMinutes: cfg.delayMinutes || 0,
+          depHours: cfg.customHours || cfg.scheduledHours || '06',
+          depMins: cfg.customMins || cfg.scheduledMins || '45',
         });
 
-        // Strip opening and closing mic_chirp from individual language sequences
         const contentClips = langSeq.filter((f) => {
           const path = typeof f === 'string' ? f : (f?.src || '');
           return path !== '/audio_assets/mic_chirp.mp3';
         });
 
         if (idx > 0) {
-          // Natural CRIS RDSO key-tone transition between languages
           structuredSequence.push({
             src: '/audio_assets/mic_chirp.mp3',
             isChirp: true,
@@ -2074,7 +2212,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       lang: null,
     });
 
-    const onProgress = ({ activeLang, langProgress, current, total }) => {
+    const captureAutoSession = cfg.source === 'auto' ? cfg.autoSessionId : null;
+
+    const onProgress = ({ activeLang, langProgress, current, total, file, clipTime }) => {
       const now = performance.now();
       if (now - lastProgressUpdateRef.current > 30) {
         lastProgressUpdateRef.current = now;
@@ -2082,13 +2222,47 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
           activeLang,
           langProgress: { ...langProgress },
         });
-        if (selectedCategory === 'commercial' && typeof total === 'number' && total > 0) {
-          setCommercialPlaybackTime({
-            current: Math.min(total, current || 0),
-            total,
+        if (category === 'commercial') {
+          if (typeof total === 'number' && total > 0) {
+            setCommercialPlaybackTime({
+              current: Math.min(total, current || 0),
+              total,
+            });
+          }
+          const isMatchingAdClip = Boolean(adSpot?.src && file === adSpot.src);
+          setCommercialSyncState({
+            isPlaying: true,
+            adId: adSpot?.id || null,
+            adClipActive: isMatchingAdClip,
+            clipTime: isMatchingAdClip ? (clipTime || 0) : 0,
           });
         }
       }
+    };
+
+    const scheduleNextAutoBroadcast = (sessionToken) => {
+      if (!autoRunningRef.current || autoSessionRef.current !== sessionToken) return;
+      clearAutoTimers();
+      let remaining = 4;
+      setAutoCooldownSec(remaining);
+
+      autoCooldownIntervalRef.current = setInterval(() => {
+        if (!autoRunningRef.current || autoSessionRef.current !== sessionToken) {
+          clearAutoTimers();
+          return;
+        }
+        remaining -= 1;
+        setAutoCooldownSec(Math.max(0, remaining));
+      }, 1000);
+
+      autoCooldownTimeoutRef.current = setTimeout(() => {
+        clearAutoTimers();
+        if (!autoRunningRef.current || autoSessionRef.current !== sessionToken) return;
+        const q = autoQueueRef.current || [];
+        if (q.length === 0) return;
+        const nextIdx = (autoStepIndexRef.current + 1) % q.length;
+        runAutoQueueStep(nextIdx, sessionToken);
+      }, 4000);
     };
 
     const onEnded = () => {
@@ -2096,20 +2270,26 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       const allDone = {};
       playedLangs.forEach((l) => { allDone[l] = 1.0; });
       setBroadcastProgress({ activeLang: null, langProgress: allDone });
-      if (selectedCategory === 'commercial') {
+      if (category === 'commercial') {
         setCommercialPlaybackTime((prev) => ({ ...prev, current: prev.total }));
+      }
+      if (cfg.source === 'auto' && captureAutoSession !== null) {
+        scheduleNextAutoBroadcast(captureAutoSession);
       }
     };
 
-    if (selectedCategory === 'movement' && selectedTrain?.no) {
+    if (cfg.source === 'manual' && category === 'movement' && train?.no) {
       setLiveTrainOverrides((prev) => ({
         ...prev,
-        [selectedTrain.no]: {
-          phase: selectedPhase,
-          platform: selectedPlatform,
-          delayHours: delayInfo?.delayHours || 0,
-          delayMinutes: delayInfo?.delayMinutes || 0,
-          etaTime: `${String(customHours || scheduledHours || '06').padStart(2, '0')}:${String(customMins || scheduledMins || '45').padStart(2, '0')}`,
+        [train.no]: {
+          isManual: true,
+          phase,
+          platform,
+          delayHours: cfg.delayHours || 0,
+          delayMinutes: cfg.delayMinutes || 0,
+          etaTime: `${String(cfg.customHours || cfg.scheduledHours || '06').padStart(2, '0')}:${String(cfg.customMins || cfg.scheduledMins || '45').padStart(2, '0')}`,
+          skippedViaStations: stepSkipped,
+          divertedAddedStations: stepDivAdded,
         },
       }));
     }
@@ -2118,6 +2298,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       console.warn('Railway PA Announcement Error:', err);
       setIsBroadcastingActive(false);
       setBroadcastProgress({ activeLang: null, langProgress: {} });
+      if (cfg.source === 'auto' && captureAutoSession !== null) {
+        scheduleNextAutoBroadcast(captureAutoSession);
+      }
     };
 
     if (!railwayPlayerRef.current) {
@@ -2133,23 +2316,194 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     }
 
     setBroadcastProgress({ activeLang: null, langProgress: {} });
-    if (selectedCategory === 'commercial') {
+    if (category === 'commercial') {
       setCommercialPlaybackTime({
         current: 0,
-        total: activeCommercialAd?.durationSec || 17,
+        total: adSpot?.durationSec || 17,
+      });
+      setCommercialSyncState({
+        isPlaying: true,
+        adId: adSpot?.id || null,
+        adClipActive: false,
+        clipTime: 0,
+      });
+    } else {
+      setCommercialSyncState({
+        isPlaying: false,
+        adId: null,
+        adClipActive: false,
+        clipTime: 0,
       });
     }
     setIsBroadcastingActive(true);
 
     railwayPlayerRef.current.play({
       sequence: structuredSequence,
-      withChime: selectedCategory !== 'commercial',
+      withChime: category !== 'commercial',
       withAmbience: true,
       withChirp: false,
     }).catch((err) => {
       console.warn('PA Play error:', err);
       setIsBroadcastingActive(false);
       setBroadcastProgress({ activeLang: null, langProgress: {} });
+      if (cfg.source === 'auto' && captureAutoSession !== null) {
+        scheduleNextAutoBroadcast(captureAutoSession);
+      }
+    });
+  };
+
+  const applyAutoStepToUi = (step) => {
+    if (!step) return;
+    setSelectedCategory(step.category);
+    setIsEditingRake(false);
+    setIsAddCoachOpen(false);
+    setEditingCoachIndex(null);
+
+    if (step.category === 'commercial' && step.commercialAd) {
+      setSelectedCommercialId(step.commercialAd.id);
+      setCommercialPlaybackTime({ current: 0, total: step.commercialAd.durationSec || 17 });
+      return;
+    }
+
+    if (step.category === 'security' && step.securityAlertId) {
+      setSelectedSecurityAlert(step.securityAlertId);
+      return;
+    }
+
+    if (step.train) {
+      setSelectedTrain(step.train);
+      setSelectedPlatform(step.platform || 'PF 1');
+      const nextCoaches = [...(step.coaches || step.train.coaches || [])];
+      setCommittedCoaches(nextCoaches);
+      setDraftCoaches(nextCoaches);
+      setScheduledHours(step.scheduledHours || '06');
+      setScheduledMins(step.scheduledMins || '45');
+      setCustomHours(step.customHours || step.scheduledHours || '06');
+      setCustomMins(step.customMins || step.scheduledMins || '45');
+      setSkippedViaStations(step.skippedViaStations || []);
+      setDivertedAddedStations(step.divertedAddedStations || []);
+
+      if (step.category === 'coach') {
+        setCoachGuidanceMode(step.coachGuidanceMode || 'full_rake');
+      } else {
+        const nextPhase = step.phase || 'approaching';
+        setSelectedPhase(nextPhase);
+        setPhasePage(ALERTS_EXCEPTIONS_PHASES.some((p) => p.id === nextPhase) ? 1 : 0);
+      }
+    }
+  };
+
+  const runAutoQueueStep = (targetIdx, sessionToken) => {
+    if (!autoRunningRef.current || autoSessionRef.current !== sessionToken) return;
+    const q = autoQueueRef.current || [];
+    if (q.length === 0) {
+      autoRunningRef.current = false;
+      setIsAutoRunning(false);
+      return;
+    }
+    const safeIdx = ((targetIdx % q.length) + q.length) % q.length;
+    const step = q[safeIdx];
+    autoStepIndexRef.current = safeIdx;
+    setAutoStepIndex(safeIdx);
+    applyAutoStepToUi(step);
+
+    startBroadcastWithConfig({
+      ...step,
+      source: 'auto',
+      autoSessionId: sessionToken,
+      langs: selectedStation.languages || ['te', 'hi', 'en'],
+    });
+  };
+
+  const stopAutoSystem = () => {
+    autoSessionRef.current += 1;
+    autoRunningRef.current = false;
+    setIsAutoRunning(false);
+    clearAutoTimers();
+    stopActiveBroadcast();
+  };
+
+  const handleStartAutoPa = () => {
+    if (isAutoRunning) return;
+    stopActiveBroadcast();
+    clearAutoTimers();
+    const q = autoQueueRef.current || [];
+    if (q.length === 0) return;
+
+    setSystemMode('auto');
+    autoSessionRef.current += 1;
+    const sessionToken = autoSessionRef.current;
+    autoRunningRef.current = true;
+    setIsAutoRunning(true);
+    runAutoQueueStep(0, sessionToken);
+  };
+
+  const handleStopAutoPa = () => {
+    stopAutoSystem();
+  };
+
+  const handleManualOverrideFromAuto = () => {
+    stopAutoSystem();
+    setSystemMode('manual');
+  };
+
+  const handleSkipAutoStep = () => {
+    if (!isAutoRunning) return;
+    const q = autoQueueRef.current || [];
+    if (q.length === 0) return;
+    clearAutoTimers();
+    stopActiveBroadcast();
+    autoSessionRef.current += 1;
+    const sessionToken = autoSessionRef.current;
+    autoRunningRef.current = true;
+    const nextIdx = (autoStepIndexRef.current + 1) % q.length;
+    runAutoQueueStep(nextIdx, sessionToken);
+  };
+
+  const handleSwitchSystemMode = (nextMode) => {
+    if (nextMode === systemMode) return;
+    if (nextMode === 'manual') {
+      stopAutoSystem();
+      setSystemMode('manual');
+    } else {
+      stopActiveBroadcast();
+      clearAutoTimers();
+      autoRunningRef.current = false;
+      setIsAutoRunning(false);
+      setSystemMode('auto');
+    }
+  };
+
+  const handleStartAnnouncement = () => {
+    if (isBroadcastingActive) {
+      stopActiveBroadcast();
+      return;
+    }
+
+    if (isBroadcastBlocked) return;
+
+    startBroadcastWithConfig({
+      source: 'manual',
+      category: selectedCategory,
+      train: selectedTrain,
+      coaches: committedCoaches,
+      platform: selectedPlatform,
+      phase: selectedPhase,
+      isUrgent: isEffectiveUrgent,
+      scheduledHours,
+      scheduledMins,
+      customHours,
+      customMins,
+      delayHours: delayInfo?.delayHours || 0,
+      delayMinutes: delayInfo?.delayMinutes || 0,
+      skippedViaStations,
+      divertedAddedStations,
+      coachGuidanceMode,
+      spotCoach: selectedSpotCoach,
+      coachPlacement,
+      securityAlertId: selectedSecurityAlert,
+      commercialAd: activeCommercialAd,
+      langs: selectedStation.languages || ['te', 'hi', 'en'],
     });
   };
 
@@ -2347,6 +2701,25 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     [selectedStation]
   );
 
+  const autoQueue = useMemo(
+    () =>
+      buildStationAutoQueue({
+        station: selectedStation,
+        trains: stationServingTrains,
+        commercialAds: stationCommercialAds,
+        securityAlerts: SECURITY_ALERTS,
+        liveOverrides: liveTrainOverrides,
+        customRakes: customTrainRakes,
+      }),
+    [selectedStation, stationServingTrains, stationCommercialAds, liveTrainOverrides, customTrainRakes]
+  );
+
+  useEffect(() => {
+    autoQueueRef.current = autoQueue;
+  }, [autoQueue]);
+
+  const isConsoleControlsLocked = isBroadcastingActive || isAutoRunning;
+
   const filteredStations = RAILWAY_JUNCTIONS.filter(
     (s) =>
       s.name.toLowerCase().includes(stationSearchQuery.toLowerCase()) ||
@@ -2474,13 +2847,11 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
             <div className="w-full bg-black border border-zinc-800 rounded-xl p-6 sm:p-8 flex flex-col">
             
-            {/* Top Header: Station Name (Left) & Announcement Type Selector (Right) */}
-            <div className={`relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-opacity ${
-              isBroadcastingActive ? 'pointer-events-none opacity-60' : ''
-            }`}>
+            {/* Top Header: Station Name (Left) & System Mode + Priority + Category Controls (Right) */}
+            <div className="relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               
               {/* Station / Junction Selector Dropdown */}
-              <div className="relative z-50" ref={stationDropdownRef}>
+              <div className={`relative z-50 transition-opacity ${isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''}`} ref={stationDropdownRef}>
                 <button
                   type="button"
                   onClick={() => {
@@ -2569,51 +2940,44 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 )}
               </div>
 
-              {/* Right Controls: Broadcast Priority + Announcement Type Selector */}
+              {/* Right Controls: System Mode (Manual | Auto) + Announcement Type Selector */}
               <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-                {/* Broadcast Priority Toggle (Normal vs High Urgent Override) */}
+                {/* Master System Operation Mode: Manual Controller vs Auto Station IPIS (Always Interactive) */}
                 <div
                   className="h-10 sm:h-11 p-1 rounded-lg bg-black border border-white/25 inline-flex items-center gap-1 select-none"
                   role="group"
-                  aria-label="Broadcast Priority"
-                  title="Broadcast Priority: Normal vs High (Urgent Attention)"
+                  aria-label="System Operation Mode"
+                  title="Switch between Manual Controller Mode and Automated IPIS Station Schedule"
                 >
                   <span className="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 pl-2 pr-1">
-                    Priority
+                    Mode
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      stopActiveBroadcast();
-                      setBroadcastPriority('normal');
-                    }}
-                    className={`h-full px-3 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
-                      broadcastPriority === 'normal'
+                    onClick={() => handleSwitchSystemMode('manual')}
+                    className={`h-full px-3.5 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      systemMode === 'manual'
                         ? 'bg-white text-black font-semibold'
                         : 'bg-transparent text-zinc-400 hover:text-white font-normal'
                     }`}
                   >
-                    <span>Normal</span>
+                    <span>Manual</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      stopActiveBroadcast();
-                      setBroadcastPriority('high');
-                    }}
-                    className={`h-full px-3 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
-                      broadcastPriority === 'high'
-                        ? 'bg-red-600 text-white font-semibold'
+                    onClick={() => handleSwitchSystemMode('auto')}
+                    className={`h-full px-3.5 rounded-md text-xs font-sans transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      systemMode === 'auto'
+                        ? 'bg-white text-black font-semibold'
                         : 'bg-transparent text-zinc-400 hover:text-white font-normal'
                     }`}
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${broadcastPriority === 'high' ? 'bg-white' : 'bg-red-500/80'}`} />
-                    <span>High</span>
+                    <span>Auto</span>
                   </button>
                 </div>
 
                 {/* Announcement Type Selector Dropdown */}
-                <div className="relative z-50" ref={categoryDropdownRef}>
+                <div className={`relative z-50 transition-opacity ${isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''}`} ref={categoryDropdownRef}>
                 <button
                   type="button"
                   onClick={() => {
@@ -2664,15 +3028,6 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                             setIsAddCoachOpen(false);
                             setEditingCoachIndex(null);
                             setCommercialSearchQuery('');
-                            setSelectedZones(
-                              cat.id === 'coach'
-                                ? ['platform', 'concourse']
-                                : cat.id === 'security'
-                                ? ['all']
-                                : cat.id === 'commercial'
-                                ? ['concourse', 'lounges']
-                                : (PHASE_RECOMMENDED_ZONES[selectedPhase] || ['platform'])
-                            );
                             setIsCategoryDropdownOpen(false);
                           }}
                           className={`w-full px-3.5 py-3 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
@@ -2696,9 +3051,43 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             {/* Hairline Divider Line */}
             <div className="w-full h-px bg-zinc-800/80 my-5" />
 
+            {/* Live Auto IPIS Schedule Bar (Shown Clearly When System Mode Is Auto) */}
+            {systemMode === 'auto' && (() => {
+              const curIdx = autoStepIndex % Math.max(1, autoQueue.length);
+              const curStep = autoQueue[curIdx];
+              const nxtStep = autoQueue[(curIdx + 1) % Math.max(1, autoQueue.length)];
+              return (
+                <div className="w-full mb-5 px-4 py-2.5 rounded-lg border border-white/15 bg-zinc-950/75 flex flex-wrap items-center justify-between gap-3 select-none font-sans">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white shrink-0">
+                      {isAutoRunning ? 'Auto IPIS Live' : 'Auto IPIS Queue'}
+                    </span>
+                    <span className="text-zinc-600 hidden sm:inline">•</span>
+                    <span className="text-xs text-zinc-300 truncate">
+                      {isAutoRunning
+                        ? autoCooldownSec > 0
+                          ? `Next in ${autoCooldownSec}s → ${nxtStep?.shortLabel || ''}`
+                          : `Step ${curIdx + 1}/${autoQueue.length}: ${curStep?.shortLabel || ''}`
+                        : `${autoQueue.length} automated slots ready (${autoQueue[0]?.shortLabel || ''})`}
+                    </span>
+                  </div>
+
+                  {isAutoRunning && autoQueue.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleSkipAutoStep}
+                      className="px-3 py-1 rounded-md border border-white/20 hover:border-white/50 text-[11px] font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer shrink-0"
+                    >
+                      Skip Next →
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Controls Section: 2-Column Input Grid (Wider Columns) */}
             <div className={`w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6 sm:gap-y-7 items-start transition-opacity ${
-              isBroadcastingActive ? 'pointer-events-none opacity-60' : ''
+              isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''
             }`}>
               
               {selectedCategory === 'commercial' ? (
@@ -3108,118 +3497,38 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
               </div>
               )}
 
-              {/* Row 2 - Column 1: Assigned Platform (Dynamic based on selected Junction, Max 24) */}
+              {/* Row 2 - Column 1: Broadcast Languages (Swapped to Left Half beside Timing & Schedule) */}
               <div className="w-full">
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
-                  <div className="flex items-center gap-2">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                      Assigned Platform
-                    </label>
-                    {isPlatformChangeActive && (
-                      <span className={`text-[10px] font-sans font-medium px-2 py-0.5 rounded border ${
-                        isPlatformChangePending
-                          ? 'text-amber-300 border-amber-400/40 bg-amber-500/10'
-                          : 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10'
-                      }`}>
-                        {isPlatformChangePending ? `Change from ${assignedPlatform}` : `${assignedPlatform} → ${selectedPlatform}`}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Navigation Controls (< >) - Only shown if more than 1 page (> 8 platforms) */}
-                  {totalPlatformPages > 1 && (
-                    <div className="flex items-center gap-1.5 font-sans">
-                      <span className="text-[11px] text-zinc-500 font-medium mr-1 select-none font-sans">
-                        {platformPage + 1} / {totalPlatformPages}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handlePrevPlatformPage}
-                        disabled={platformPage === 0}
-                        className={`w-6 h-6 rounded flex items-center justify-center transition-colors select-none ${
-                          platformPage === 0
-                            ? 'opacity-25 cursor-not-allowed border border-white/10 text-zinc-600'
-                            : 'bg-transparent border border-white/25 hover:border-white/50 text-zinc-300 hover:text-white cursor-pointer'
-                        }`}
-                        aria-label="Previous 8 platforms"
-                        title="Previous platforms"
-                      >
-                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="15 18 9 12 15 6" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleNextPlatformPage}
-                        disabled={platformPage >= totalPlatformPages - 1}
-                        className={`w-6 h-6 rounded flex items-center justify-center transition-colors select-none ${
-                          platformPage >= totalPlatformPages - 1
-                            ? 'opacity-25 cursor-not-allowed border border-white/10 text-zinc-600'
-                            : 'bg-transparent border border-white/25 hover:border-white/50 text-zinc-300 hover:text-white cursor-pointer'
-                        }`}
-                        aria-label="Next 8 platforms"
-                        title="Next platforms"
-                      >
-                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="9 18 15 12 9 6" />
-                        </svg>
-                      </button>
-                    </div>
-                  )}
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                    Broadcast Languages
+                  </label>
+                  <span className="text-[11px] text-zinc-300 font-medium font-sans">
+                    {selectedStation.policy}
+                  </span>
                 </div>
 
-                {/* Sliding Window of Exact 8 Platforms per View */}
-                <div 
-                  className="w-full overflow-hidden"
-                  onWheel={(e) => {
-                    if (totalPlatformPages > 1) {
-                      if (e.deltaY > 15 || e.deltaX > 15) {
-                        setPlatformPage((p) => Math.min(totalPlatformPages - 1, p + 1));
-                      } else if (e.deltaY < -15 || e.deltaX < -15) {
-                        setPlatformPage((p) => Math.max(0, p - 1));
-                      }
-                    }
-                  }}
-                >
-                  <div 
-                    className="flex w-full transition-transform duration-300 ease-out"
-                    style={{ transform: `translateX(-${platformPage * 100}%)` }}
-                  >
-                    {Array.from({ length: totalPlatformPages }, (_, pageIdx) => (
-                      <div key={pageIdx} className="w-full shrink-0 grid grid-cols-8 gap-1.5 sm:gap-2">
-                        {currentPlatforms.slice(pageIdx * 8, pageIdx * 8 + 8).map((pf) => {
-                          const isSelected = selectedPlatform === pf;
-                          const isOriginalPfInChange = isPlatformChangeActive && pf === assignedPlatform;
+                {/* Automatic Language Flow Pills (Non-selectable, Automatic Display) */}
+                <div className={`grid ${
+                  (selectedStation.languages?.length || 3) === 2 
+                    ? 'grid-cols-2' 
+                    : (selectedStation.languages?.length || 3) === 4 
+                    ? 'grid-cols-4' 
+                    : 'grid-cols-3'
+                } gap-1.5 sm:gap-2 w-full select-none`}>
+                  {(selectedStation.languages || ['te', 'hi', 'en']).map((langId) => {
+                    const lang = LANGUAGE_CONFIG[langId];
+                    if (!lang) return null;
 
-                          return (
-                            <button
-                              key={pf}
-                              type="button"
-                              disabled={isPlatformChangeActive && isOriginalPfInChange}
-                              onClick={() => {
-                                if (!isPlatformSelectable || isOriginalPfInChange) return;
-                                stopActiveBroadcast();
-                                setSelectedPlatform(pf);
-                              }}
-                              className={`h-11 w-full rounded-lg text-xs font-sans whitespace-nowrap transition-colors select-none flex items-center justify-center ${
-                                isSelected
-                                  ? isPlatformChangePending
-                                    ? 'bg-transparent border border-dashed border-amber-400/70 text-amber-300 font-semibold cursor-default'
-                                    : 'bg-white text-black font-semibold border border-white shadow-sm'
-                                  : isOriginalPfInChange
-                                  ? 'bg-transparent border border-white/10 text-zinc-600 font-normal cursor-not-allowed'
-                                  : isPlatformSelectable
-                                  ? 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal cursor-pointer'
-                                  : 'bg-transparent border border-white/20 text-zinc-400 font-normal cursor-default'
-                              }`}
-                            >
-                              {pf}
-                            </button>
-                          );
-                        })}
+                    return (
+                      <div
+                        key={lang.id}
+                        className="h-11 w-full px-2 rounded-lg text-xs font-sans whitespace-nowrap bg-white text-black font-semibold border border-white shadow-sm flex items-center justify-center cursor-default select-none"
+                      >
+                        {lang.label}
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -3341,11 +3650,126 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   </div>
                 )}
               </div>
+              {/* Row 3: Assigned Platform (Full Width — Swapped cleanly below Languages & Timing) */}
+              <div className="col-span-1 lg:col-span-2 w-full">
+                <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+                      Assigned Platform
+                    </label>
+                    {isPlatformChangeActive && (
+                      <span className={`text-[10px] font-sans font-medium px-2 py-0.5 rounded border ${
+                        isPlatformChangePending
+                          ? 'text-amber-300 border-amber-400/40 bg-amber-500/10'
+                          : 'text-white border-white/40 bg-zinc-900'
+                      }`}>
+                        {isPlatformChangePending ? `Change from ${assignedPlatform}` : `${assignedPlatform} → ${selectedPlatform}`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Navigation Controls (< >) - Only shown if more than 1 page (> 8 platforms) */}
+                  {totalPlatformPages > 1 && (
+                    <div className="flex items-center gap-1.5 font-sans">
+                      <span className="text-[11px] text-zinc-500 font-medium mr-1 select-none font-sans">
+                        {platformPage + 1} / {totalPlatformPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handlePrevPlatformPage}
+                        disabled={platformPage === 0}
+                        className={`w-6 h-6 rounded flex items-center justify-center transition-colors select-none ${
+                          platformPage === 0
+                            ? 'opacity-25 cursor-not-allowed border border-white/10 text-zinc-600'
+                            : 'bg-transparent border border-white/25 hover:border-white/50 text-zinc-300 hover:text-white cursor-pointer'
+                        }`}
+                        aria-label="Previous 8 platforms"
+                        title="Previous platforms"
+                      >
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="15 18 9 12 15 6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNextPlatformPage}
+                        disabled={platformPage >= totalPlatformPages - 1}
+                        className={`w-6 h-6 rounded flex items-center justify-center transition-colors select-none ${
+                          platformPage >= totalPlatformPages - 1
+                            ? 'opacity-25 cursor-not-allowed border border-white/10 text-zinc-600'
+                            : 'bg-transparent border border-white/25 hover:border-white/50 text-zinc-300 hover:text-white cursor-pointer'
+                        }`}
+                        aria-label="Next 8 platforms"
+                        title="Next platforms"
+                      >
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sliding Window of Exact 8 Platforms per View (Full Width) */}
+                <div 
+                  className="w-full overflow-hidden"
+                  onWheel={(e) => {
+                    if (totalPlatformPages > 1) {
+                      if (e.deltaY > 15 || e.deltaX > 15) {
+                        setPlatformPage((p) => Math.min(totalPlatformPages - 1, p + 1));
+                      } else if (e.deltaY < -15 || e.deltaX < -15) {
+                        setPlatformPage((p) => Math.max(0, p - 1));
+                      }
+                    }
+                  }}
+                >
+                  <div 
+                    className="flex w-full transition-transform duration-300 ease-out"
+                    style={{ transform: `translateX(-${platformPage * 100}%)` }}
+                  >
+                    {Array.from({ length: totalPlatformPages }, (_, pageIdx) => (
+                      <div key={pageIdx} className="w-full shrink-0 grid grid-cols-8 gap-1.5 sm:gap-2">
+                        {currentPlatforms.slice(pageIdx * 8, pageIdx * 8 + 8).map((pf) => {
+                          const isSelected = selectedPlatform === pf;
+                          const isOriginalPfInChange = isPlatformChangeActive && pf === assignedPlatform;
+
+                          return (
+                            <button
+                              key={pf}
+                              type="button"
+                              disabled={isPlatformChangeActive && isOriginalPfInChange}
+                              onClick={() => {
+                                if (!isPlatformSelectable || isOriginalPfInChange) return;
+                                stopActiveBroadcast();
+                                setSelectedPlatform(pf);
+                              }}
+                              className={`h-11 w-full rounded-lg text-xs font-sans whitespace-nowrap transition-colors select-none flex items-center justify-center ${
+                                isSelected
+                                  ? isPlatformChangePending
+                                    ? 'bg-transparent border border-dashed border-amber-400/70 text-amber-300 font-semibold cursor-default'
+                                    : 'bg-white text-black font-semibold border border-white shadow-sm'
+                                  : isOriginalPfInChange
+                                  ? 'bg-transparent border border-white/10 text-zinc-600 font-normal cursor-not-allowed'
+                                  : isPlatformSelectable
+                                  ? 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal cursor-pointer'
+                                  : 'bg-transparent border border-white/20 text-zinc-400 font-normal cursor-default'
+                              }`}
+                            >
+                              {pf}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
               </>
               )}
 
-              {/* Row 3 - Column 1: Broadcast Languages (Automatic Flow based on Station Language Policy) */}
-              <div className="w-full">
+              {/* Row 3 Fallback for Security / Commercial (keeps Broadcast Languages visible when Train Movement/Coach rows aren't rendered) */}
+              {(selectedCategory === 'security' || selectedCategory === 'commercial') && (
+              <div className="col-span-1 lg:col-span-2 w-full">
                 <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
                   <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
                     Broadcast Languages
@@ -3355,7 +3779,6 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   </span>
                 </div>
 
-                {/* Automatic Language Flow Pills (Non-selectable, Automatic Display) */}
                 <div className={`grid ${
                   (selectedStation.languages?.length || 3) === 2 
                     ? 'grid-cols-2' 
@@ -3378,42 +3801,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                   })}
                 </div>
               </div>
-
-              {/* Row 3 - Column 2: Station Audio Zones */}
-              <div className="w-full">
-                <div className="h-6 flex items-center justify-between mb-2 select-none font-sans">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                    Station Audio Zones
-                  </label>
-                </div>
-
-                {/* 4 Speaker Zone Pills in 1 Row */}
-                <div className="grid grid-cols-4 gap-1.5 sm:gap-2 w-full">
-                  {[
-                    { id: 'all', label: 'All Station' },
-                    { id: 'platform', label: `${selectedPlatform} Only` },
-                    { id: 'concourse', label: 'Concourse' },
-                    { id: 'lounges', label: 'Waiting Halls' },
-                  ].map((zone) => {
-                    const isSelected = isZonePillSelected(zone.id);
-
-                    return (
-                      <button
-                        key={zone.id}
-                        type="button"
-                        onClick={() => handleToggleZone(zone.id)}
-                        className={`h-11 w-full px-1.5 sm:px-2 rounded-lg text-[11px] sm:text-xs font-sans whitespace-nowrap transition-colors cursor-pointer select-none flex items-center justify-center ${
-                          isSelected
-                            ? 'bg-white text-black font-semibold border border-white shadow-sm'
-                            : 'bg-transparent border border-white/25 text-zinc-300 hover:text-white hover:border-white/50 font-normal'
-                        }`}
-                      >
-                        {zone.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
 
               {/* Row 4: Train Movement Announcements -> Regular Via Route (Arrival / Halting) */}
               {isRegularViaVisible && (
@@ -4139,7 +4527,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                     scheduledMins: customMins || scheduledMins || '45',
                     delayHours: delayInfo?.delayHours || 0,
                     delayMinutes: delayInfo?.delayMinutes || 0,
-                    isUrgent: broadcastPriority === 'high',
+                    isUrgent: isEffectiveUrgent,
                   });
 
                   const fontClass =
@@ -4171,156 +4559,115 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             </div>
             )}
 
-            {/* Bottom Action Bar: SaaS Level (Status Left, Primary Button Right) */}
+            {/* Bottom Action Bar: SaaS Level (Status Left, Clear Manual / Auto Controls Right) */}
             <div className="w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 select-none">
               
-              {/* Left: Audio System Status */}
-              <div className="flex items-center gap-3">
+              {/* Left: Audio System Status & Auto Priority Badge */}
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm sm:text-[15px] font-outfit text-zinc-300 font-medium tracking-wide">
-                  {selectedStation.name.replace(' Junction', '')} P.A. Online
+                  {selectedStation.name.replace(' Junction', '')} P.A. {systemMode === 'auto' ? (isAutoRunning ? 'Auto Running' : 'Auto Ready') : 'Online'}
                 </span>
-                {broadcastPriority === 'high' && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600/15 border border-red-500/40 text-[11px] font-sans font-semibold text-red-400 uppercase tracking-wider">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                    High Priority
+                {systemMode === 'manual' && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-white/15 bg-transparent text-[11px] font-sans font-medium text-zinc-400 uppercase tracking-wider">
+                    Manual Control
+                  </span>
+                )}
+                {isEffectiveUrgent && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-red-600/15 border border-red-500/40 text-[11px] font-sans font-semibold text-red-400 uppercase tracking-wider">
+                    Auto High Priority
                   </span>
                 )}
               </div>
 
-              {/* Right: Sharp High-Contrast Primary Button [ 🎙️ Start Announcement / Stop Announcement ] */}
-              <button
-                type="button"
-                disabled={!isBroadcastingActive && isBroadcastBlocked}
-                onClick={handleStartAnnouncement}
-                title={
-                  isPlatformChangePending
-                    ? `Select a different platform from ${assignedPlatform} to start announcement`
-                    : isDivertedSelectionPending
-                    ? 'Add at least 1 diverted alternate station to start announcement'
-                    : isRakeEditLocked
-                    ? 'Click Save & Update CGDB before broadcasting'
-                    : isCommercialMissingForStation
-                    ? `No commercial ad uploaded for ${selectedStation.name} languages yet`
-                    : undefined
-                }
-                className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
-                  !isBroadcastingActive && isBroadcastBlocked
-                    ? 'bg-zinc-900 border border-zinc-700/80 text-zinc-500 cursor-not-allowed'
-                    : 'bg-white hover:bg-zinc-200 text-black cursor-pointer'
-                }`}
-              >
-                {isBroadcastingActive ? (
-                  <>
-                    <svg className="w-4 h-4 text-black shrink-0 animate-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="2" fill="currentColor" />
-                      <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
-                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
-                    </svg>
-                    <span>{selectedCategory === 'commercial' ? 'Stop Commercial' : 'Stop Announcement'}</span>
-                  </>
-                ) : isPlatformChangePending ? (
-                  <span>Select New Platform</span>
-                ) : isDivertedSelectionPending ? (
-                  <span>Add Diverted Route</span>
-                ) : isRakeEditLocked ? (
-                  <span>Save &amp; Update CGDB First</span>
-                ) : isCommercialMissingForStation ? (
-                  <span>No Regional Ad Slot</span>
+              {/* Right: Clear Mode-Specific Primary Controls */}
+              {systemMode === 'auto' ? (
+                isAutoRunning ? (
+                  <div className="w-full sm:w-auto flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleManualOverrideFromAuto}
+                      className="flex-1 sm:flex-initial px-5 h-11 rounded-lg border border-white/30 bg-transparent hover:bg-white/10 text-white font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2 cursor-pointer select-none"
+                    >
+                      <span>Manual Override</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStopAutoPa}
+                      className="flex-1 sm:flex-initial px-7 h-11 rounded-lg bg-white hover:bg-zinc-200 text-black font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 cursor-pointer select-none shadow-sm"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-[2px] bg-black shrink-0" />
+                      <span>Stop Auto PA</span>
+                    </button>
+                  </div>
                 ) : (
-                  <>
-                    <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="2" fill="currentColor" />
-                      <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
-                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
-                    </svg>
-                    <span>{selectedCategory === 'commercial' ? 'Play Commercial Spot' : 'Start Announcement'}</span>
-                  </>
-                )}
-              </button>
-
-            </div>
-
-          </div>
-
-          {/* Live Station Acoustic PA Zones Monitor (Testing / Coverage Matrix) */}
-          <div className="w-full bg-black border border-zinc-800 rounded-xl p-6 sm:p-8 flex flex-col animate-fadeIn select-none">
-            
-            {/* Header */}
-            <div className="w-full flex items-center justify-between pb-3 border-b border-zinc-800/80 mb-6 font-sans">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
-                Station Acoustic Broadcast Zones
-              </label>
-              <span className="text-sm font-outfit text-zinc-300 font-medium tracking-wide">
-                {selectedStation.name}
-              </span>
-            </div>
-
-            {/* Horizontal Zone Cards Strip (Filtered and routed by Station Audio Zone) */}
-            <div 
-              onWheel={(e) => {
-                if (e.deltaY !== 0) {
-                  e.currentTarget.scrollLeft += e.deltaY;
-                }
-              }}
-              className="w-full flex items-center gap-4 sm:gap-5 overflow-x-auto py-2 no-scrollbar scroll-smooth"
-            >
-              {activeZoneCards.map((card) => {
-                const isBroadcasting = isCardBroadcasting();
-
-                return (
-                  <div
-                    key={card.id}
-                    className={`w-52 h-56 sm:w-56 sm:h-60 shrink-0 rounded-xl select-none p-5 flex flex-col justify-between items-center transition-all duration-300 ${
-                      isBroadcasting
-                        ? 'border border-white/40 bg-zinc-900/30'
-                        : 'border border-white/15 bg-zinc-950/60'
+                  <button
+                    type="button"
+                    disabled={autoQueue.length === 0}
+                    onClick={handleStartAutoPa}
+                    className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
+                      autoQueue.length === 0
+                        ? 'bg-zinc-900 border border-zinc-700/80 text-zinc-500 cursor-not-allowed'
+                        : 'bg-white hover:bg-zinc-200 text-black cursor-pointer'
                     }`}
                   >
-                    {/* Top: Zone Name in Full Name with Neat Round Border */}
-                    <div className="w-full flex items-center justify-center">
-                      <span className={`px-3.5 py-1 rounded-full border text-[11px] sm:text-xs font-semibold tracking-wider uppercase font-sans transition-colors text-center truncate max-w-full ${
-                        isBroadcasting
-                          ? 'border-white/35 bg-white/10 text-white'
-                          : 'border-white/20 bg-zinc-900/50 text-zinc-100'
-                      }`}>
-                        {card.name}
-                      </span>
-                    </div>
+                    <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="5 3 19 12 5 21 5 3" fill="currentColor" />
+                    </svg>
+                    <span>Start Auto PA</span>
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  disabled={!isBroadcastingActive && isBroadcastBlocked}
+                  onClick={handleStartAnnouncement}
+                  title={
+                    isPlatformChangePending
+                      ? `Select a different platform from ${assignedPlatform} to start announcement`
+                      : isDivertedSelectionPending
+                      ? 'Add at least 1 diverted alternate station to start announcement'
+                      : isRakeEditLocked
+                      ? 'Click Save & Update CGDB before broadcasting'
+                      : isCommercialMissingForStation
+                      ? `No commercial ad uploaded for ${selectedStation.name} languages yet`
+                      : undefined
+                  }
+                  className={`w-full sm:w-auto px-8 h-11 rounded-lg font-semibold text-xs sm:text-[13px] font-sans tracking-tight transition-colors flex items-center justify-center gap-2.5 select-none shadow-sm ${
+                    !isBroadcastingActive && isBroadcastBlocked
+                      ? 'bg-zinc-900 border border-zinc-700/80 text-zinc-500 cursor-not-allowed'
+                      : 'bg-white hover:bg-zinc-200 text-black cursor-pointer'
+                  }`}
+                >
+                  {isBroadcastingActive ? (
+                    <>
+                      <svg className="w-4 h-4 text-black shrink-0 animate-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="2" fill="currentColor" />
+                        <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
+                      </svg>
+                      <span>{selectedCategory === 'commercial' ? 'Stop Commercial' : 'Stop Announcement'}</span>
+                    </>
+                  ) : isPlatformChangePending ? (
+                    <span>Select New Platform</span>
+                  ) : isDivertedSelectionPending ? (
+                    <span>Add Diverted Route</span>
+                  ) : isRakeEditLocked ? (
+                    <span>Save &amp; Update CGDB First</span>
+                  ) : isCommercialMissingForStation ? (
+                    <span>No Regional Ad Slot</span>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 text-black shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="2" fill="currentColor" />
+                        <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
+                      </svg>
+                      <span>{selectedCategory === 'commercial' ? 'Play Commercial Spot' : 'Start Announcement'}</span>
+                    </>
+                  )}
+                </button>
+              )}
 
-                    {/* Middle: Clean Speaker Icon Alone (No Background Box, Flat Crisp Vectors) */}
-                    <div className="my-auto py-2 flex items-center justify-center">
-                      {isBroadcasting ? (
-                        /* Active Speaker Broadcasting with Acoustic Waves (Clean, No Glow) */
-                        <svg className="w-14 h-14 text-white transition-transform scale-105" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                        </svg>
-                      ) : (
-                        /* Muted / Standby Speaker Icon */
-                        <svg className="w-14 h-14 text-zinc-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <line x1="23" y1="9" x2="17" y2="15" />
-                          <line x1="17" y1="9" x2="23" y2="15" />
-                        </svg>
-                      )}
-                    </div>
-
-                    {/* Bottom: Mic Status (Mic Off / Broadcasting) */}
-                    <div className="w-full flex items-center justify-center">
-                      <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-sans transition-colors ${
-                        isBroadcasting
-                          ? 'bg-white text-black font-semibold'
-                          : 'bg-zinc-900 border border-zinc-800 text-zinc-400 font-medium'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${isBroadcasting ? 'bg-black animate-pulse' : 'bg-zinc-600'}`} />
-                        <span>{isBroadcasting ? 'Broadcasting' : 'Mic Off'}</span>
-                      </div>
-                    </div>
-
-                  </div>
-                );
-              })}
             </div>
 
           </div>
@@ -4331,6 +4678,17 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             trains={stationServingTrains}
             trainTranslations={TRANSLATION_MAP.trains}
             liveTrainOverrides={liveTrainOverrides}
+          />
+
+          {/* Full-Width Bottom Station Panel: Audio-Synced Commercial Ad Screen (Left) + Passenger Live QR (Right) */}
+          <StationCommercialAndQrPanel
+            station={selectedStation}
+            displayAd={displayCommercialAd}
+            stationVideoAds={stationVideoAds}
+            isCommercialBroadcasting={isBroadcastingActive && commercialSyncState.isPlaying}
+            adClipActive={commercialSyncState.adClipActive}
+            adClipTime={commercialSyncState.clipTime}
+            commercialPlaybackTime={commercialPlaybackTime}
           />
 
         </div>

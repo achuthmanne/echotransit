@@ -68,6 +68,7 @@ export const COMMERCIAL_ADS = [
     durationSec: 17,
     durationLabel: '0:17',
     src: '/audio_assets/commercial/te/ambica_agarbathies.mp3',
+    videoSrc: '/video_assets/commercial/te/ambica_agarbathies.mp4',
   },
   {
     id: 'sbi_digital_banking_hi',
@@ -79,6 +80,7 @@ export const COMMERCIAL_ADS = [
     durationSec: 22,
     durationLabel: '0:22',
     src: '/audio_assets/commercial/hi/sbi_digital_banking.mp3',
+    videoSrc: '/video_assets/commercial/hi/sbi_digital_banking.mp4',
   },
   {
     id: 'berger_weathercoat_ml',
@@ -90,6 +92,7 @@ export const COMMERCIAL_ADS = [
     durationSec: 47,
     durationLabel: '0:47',
     src: '/audio_assets/commercial/ml/berger_weathercoat.mp3',
+    videoSrc: '/video_assets/commercial/ml/berger_weathercoat.mp4',
   },
   {
     id: 'chennai_silks_ta',
@@ -112,6 +115,7 @@ export const COMMERCIAL_ADS = [
     durationSec: 22,
     durationLabel: '0:22',
     src: '/audio_assets/commercial/en/kelloggs_chocos.mp3',
+    videoSrc: '/video_assets/commercial/en/kelloggs_chocos.mp4',
   },
 ];
 
@@ -1407,7 +1411,8 @@ export class RailwayAnnouncementPlayer {
         index: this.currentIndex,
         file: src,
         activeLang,
-        langProgress
+        langProgress,
+        clipTime: currentClipTime,
       });
 
       this.animId = requestAnimationFrame(update);
