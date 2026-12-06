@@ -16,8 +16,20 @@ export function parseRoute() {
 
   // Check if hash-based route or direct path-based route
   let target = pathname;
-  if (hash.startsWith('#/console')) {
-    target = hash.slice(1); // e.g. "/console" or "/console/rail"
+  if (hash.startsWith('#/console') || hash.startsWith('#/live')) {
+    target = hash.slice(1); // e.g. "/console/rail" or "/live/sc"
+  }
+
+  // Check if live passenger QR route (/live/:stationCode)
+  if (target === '/live' || target.startsWith('/live/')) {
+    const parts = target.split('/').filter(Boolean);
+    const stationCode = (parts[1] || 'sc').toUpperCase();
+    return {
+      view: 'live',
+      mode: null,
+      stationCode,
+      path: target,
+    };
   }
 
   // Check if console route
@@ -28,6 +40,7 @@ export function parseRoute() {
     return {
       view: 'console',
       mode: mode,
+      stationCode: null,
       path: target,
     };
   }
@@ -36,6 +49,7 @@ export function parseRoute() {
   return {
     view: 'landing',
     mode: null,
+    stationCode: null,
     path: '/',
   };
 }
@@ -84,6 +98,7 @@ export function useAppRouter() {
     route,
     view: route.view,
     mode: route.mode,
+    stationCode: route.stationCode,
     navigateTo,
   };
 }

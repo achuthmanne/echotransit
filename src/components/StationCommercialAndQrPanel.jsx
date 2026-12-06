@@ -1,66 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-
-const QR_SIZE = 25;
+import QRCode from 'qrcode';
 
 /**
- * Generates a realistic deterministic 25x25 QR-style binary matrix
- * with standard 7x7 finder eyes, 5x5 alignment pattern, and timing tracks.
+ * Generates an ISO-standard scannable QR code matrix (as flat boolean grid with quiet margin)
+ * encoding the exact live junction route URL for camera scanning on phones.
  */
-function buildStationDummyQrMatrix(seedText) {
-  const grid = Array.from({ length: QR_SIZE }, () => Array(QR_SIZE).fill(false));
+function buildScannableQrSvgData(urlText) {
+  try {
+    const qr = QRCode.create(urlText, { errorCorrectionLevel: 'M' });
+    const size = qr.modules.size;
+    const data = qr.modules.data;
+    const cells = [];
 
-  const placeFinderEye = (startR, startC) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const isOuterBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        const isInnerCore = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[startR + r][startC + c] = isOuterBorder || isInnerCore;
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (data[r * size + c]) {
+          cells.push({ r, c });
+        }
       }
     }
-  };
-
-  placeFinderEye(0, 0);
-  placeFinderEye(0, QR_SIZE - 7);
-  placeFinderEye(QR_SIZE - 7, 0);
-
-  for (let r = 0; r < 5; r++) {
-    for (let c = 0; c < 5; c++) {
-      const isEdge = r === 0 || r === 4 || c === 0 || c === 4;
-      const isCenter = r === 2 && c === 2;
-      grid[16 + r][16 + c] = isEdge || isCenter;
-    }
+    return { size, cells };
+  } catch (e) {
+    return { size: 21, cells: [] };
   }
-
-  for (let i = 8; i < QR_SIZE - 8; i++) {
-    const val = i % 2 === 0;
-    grid[6][i] = val;
-    grid[i][6] = val;
-  }
-
-  let seed = 2166136261;
-  for (let i = 0; i < seedText.length; i++) {
-    seed ^= seedText.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
-
-  const isReservedCell = (r, c) => {
-    if (r <= 7 && c <= 7) return true;
-    if (r <= 7 && c >= QR_SIZE - 8) return true;
-    if (r >= QR_SIZE - 8 && c <= 7) return true;
-    if (r >= 16 && r <= 20 && c >= 16 && c <= 20) return true;
-    if (r === 6 || c === 6) return true;
-    return false;
-  };
-
-  for (let r = 0; r < QR_SIZE; r++) {
-    for (let c = 0; c < QR_SIZE; c++) {
-      if (isReservedCell(r, c)) continue;
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      grid[r][c] = (seed & 1) === 1;
-    }
-  }
-
-  return grid;
 }
 
 export default function StationCommercialAndQrPanel({
@@ -75,11 +37,32 @@ export default function StationCommercialAndQrPanel({
   const videoRef = useRef(null);
   const prevClipActiveRef = useRef(false);
   const [playlistIdx, setPlaylistIdx] = useState(0);
-
-  const qrMatrix = useMemo(
-    () => buildStationDummyQrMatrix(`ECHOTRANSIT-${station?.code || 'SC'}`),
-    [station?.code]
+  const [resolvedOrigin, setResolvedOrigin] = useState(() =>
+    typeof window !== 'undefined' ? window.location.origin : ''
   );
+
+  // If accessed via localhost during local dev, resolve the laptop's LAN IP so phones on Wi-Fi/Hotspot can scan directly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      fetch('/api/network-info')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((info) => {
+          if (info?.origin) {
+            setResolvedOrigin(info.origin);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setResolvedOrigin(window.location.origin);
+    }
+  }, []);
+
+  const stationCode = (station?.code || 'SC').toUpperCase();
+  const qrTargetUrl = `${resolvedOrigin}/live/${stationCode}`;
+
+  const qrSvgData = useMemo(() => buildScannableQrSvgData(qrTargetUrl), [qrTargetUrl]);
 
   // Sync playlist cursor cleanly when junction changes or user picks a specific video ad
   useEffect(() => {
@@ -87,22 +70,21 @@ export default function StationCommercialAndQrPanel({
   }, [station?.code]);
 
   useEffect(() => {
-    if (!displayAd?.videoSrc || stationVideoAds.length === 0) return;
+    if ((!displayAd?.videoSrc && !displayAd?.imageSrc) || stationVideoAds.length === 0) return;
     const matchIdx = stationVideoAds.findIndex((ad) => ad.id === displayAd.id);
     if (matchIdx !== -1) {
       setPlaylistIdx(matchIdx);
     }
-  }, [displayAd?.id, displayAd?.videoSrc, stationVideoAds]);
+  }, [displayAd?.id, displayAd?.videoSrc, displayAd?.imageSrc, stationVideoAds]);
 
-  // Actively show live audio-only sponsor billboard ONLY while that audio-only commercial is broadcasting;
-  // otherwise cycle continuously through this junction's real station video ads.
-  const isPlayingAudioOnlySpot = isCommercialBroadcasting && !displayAd?.videoSrc;
+  // Resolve active media ad: while broadcasting commercial audio, lock to displayAd;
+  // while idle, cycle cleanly through this junction's video & image sponsor spots.
   const idlePlaylistAd = stationVideoAds[playlistIdx % Math.max(1, stationVideoAds.length)] || null;
-  const activeVideoSrc = isPlayingAudioOnlySpot
-    ? null
-    : isCommercialBroadcasting
-    ? (displayAd?.videoSrc || null)
-    : (idlePlaylistAd?.videoSrc || displayAd?.videoSrc || null);
+  const activeMediaAd = isCommercialBroadcasting
+    ? displayAd
+    : (idlePlaylistAd || displayAd);
+  const activeVideoSrc = activeMediaAd?.videoSrc || null;
+  const activeImageSrc = !activeVideoSrc ? (activeMediaAd?.imageSrc || null) : null;
   const shouldSingleLoop = !isCommercialBroadcasting && stationVideoAds.length <= 1;
 
   const handleVideoEnded = () => {
@@ -110,6 +92,15 @@ export default function StationCommercialAndQrPanel({
       setPlaylistIdx((prev) => (prev + 1) % stationVideoAds.length);
     }
   };
+
+  // Auto-advance idle image sponsor banner (e.g. Chennai Silks) after 10s when station has multiple media ads
+  useEffect(() => {
+    if (isCommercialBroadcasting || !activeImageSrc || stationVideoAds.length <= 1) return undefined;
+    const timer = setTimeout(() => {
+      setPlaylistIdx((prev) => (prev + 1) % stationVideoAds.length);
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [isCommercialBroadcasting, activeImageSrc, playlistIdx, stationVideoAds.length]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -156,6 +147,9 @@ export default function StationCommercialAndQrPanel({
     }
   }, [activeVideoSrc, isCommercialBroadcasting, adClipActive, adClipTime, shouldSingleLoop]);
 
+  const quietPad = 2;
+  const viewBoxSize = qrSvgData.size + quietPad * 2;
+
   return (
     <div className="w-full bg-black border border-zinc-800 rounded-xl p-6 sm:p-8 flex flex-col animate-fadeIn select-none">
       <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
@@ -188,14 +182,20 @@ export default function StationCommercialAndQrPanel({
                     onEnded={handleVideoEnded}
                     className="w-full h-full object-cover bg-black"
                   />
+                ) : activeImageSrc ? (
+                  <img
+                    src={activeImageSrc}
+                    alt={activeMediaAd?.title || 'Commercial Sponsor Banner'}
+                    className="w-full h-full object-contain bg-black"
+                  />
                 ) : (
-                  /* Clean Full-Bleed Sponsor Slide When Audio-Only Ad Is On Air */
+                  /* Clean Full-Bleed Sponsor Slide When Text-Only Ad Is On Air */
                   <div className="w-full h-full bg-[#06080d] flex flex-col items-center justify-center p-8 text-center">
                     <span className="text-xs font-mono uppercase tracking-[0.25em] text-zinc-400">
-                      {displayAd?.sponsor}
+                      {activeMediaAd?.sponsor}
                     </span>
                     <h3 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-3 max-w-lg">
-                      {displayAd?.title}
+                      {activeMediaAd?.title}
                     </h3>
                     <div className="w-48 h-1 rounded-full bg-zinc-800 overflow-hidden mt-6">
                       <div
@@ -233,34 +233,40 @@ export default function StationCommercialAndQrPanel({
           </div>
         </div>
 
-        {/* RIGHT SIDE: Clean Passenger QR Board */}
+        {/* RIGHT SIDE: Live Scannable Station Passenger QR */}
         <div className="lg:col-span-4 flex flex-col">
           <div className="w-full flex items-center justify-between pb-3 border-b border-zinc-800/80 mb-5 font-sans">
             <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
               Passenger Live QR
             </label>
             <span className="text-sm font-outfit text-zinc-300 font-medium tracking-wide">
-              {station?.code}
+              {stationCode}
             </span>
           </div>
 
           <div className="w-full flex-1 rounded-lg border border-zinc-800/90 bg-zinc-950/60 p-6 flex flex-col items-center justify-center text-center">
-            <div className="p-3.5 rounded-xl bg-white shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+            <div
+              className="p-3.5 rounded-xl bg-white shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+              title={qrTargetUrl}
+            >
               <svg
-                viewBox={`0 0 ${QR_SIZE} ${QR_SIZE}`}
+                viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
                 className="w-40 h-40 sm:w-44 sm:h-44 block"
                 shapeRendering="crispEdges"
                 role="img"
-                aria-label={`Passenger live board QR code for ${station?.name || 'Station'}`}
+                aria-label={`Scannable QR code for ${station?.name || stationCode}`}
               >
-                <rect width={QR_SIZE} height={QR_SIZE} fill="#ffffff" />
-                {qrMatrix.map((row, r) =>
-                  row.map((filled, c) =>
-                    filled ? (
-                      <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#09090b" />
-                    ) : null
-                  )
-                )}
+                <rect width={viewBoxSize} height={viewBoxSize} fill="#ffffff" />
+                {qrSvgData.cells.map(({ r, c }) => (
+                  <rect
+                    key={`${r}-${c}`}
+                    x={c + quietPad}
+                    y={r + quietPad}
+                    width={1}
+                    height={1}
+                    fill="#09090b"
+                  />
+                ))}
               </svg>
             </div>
 
@@ -271,6 +277,14 @@ export default function StationCommercialAndQrPanel({
               <p className="text-xs text-zinc-400 mt-1 max-w-[230px] leading-relaxed">
                 Live arrivals, coach positions &amp; multilingual announcements for {station?.name}
               </p>
+              <a
+                href={qrTargetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block mt-2.5 text-[11px] font-mono text-zinc-400 hover:text-white underline underline-offset-4 break-all transition-colors"
+              >
+                /live/{stationCode}
+              </a>
             </div>
           </div>
         </div>

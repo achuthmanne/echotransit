@@ -9,520 +9,9 @@ import {
 import RailwayLedClock from './RailwayLedClock';
 import StationTaddbBoard from './StationTaddbBoard';
 import StationCommercialAndQrPanel from './StationCommercialAndQrPanel';
-
-const RAILWAY_TRAINS = [
-  // 1. Telangana Express (HYB ⇄ NDLS)
-  {
-    no: '12723',
-    name: 'Telangana Express',
-    trainKey: 'telangana_express',
-    from: 'HYB (Hyderabad)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'hyderabad',
-    toKey: 'new_delhi',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '06:45',
-    via: ['Secunderabad (SC)', 'Bhopal (BPL)', 'Hazrat Nizamuddin (NZM)'],
-    divertedVia: ['Bhopal (BPL)', 'Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'SLR', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-  {
-    no: '12724',
-    name: 'Telangana Express',
-    trainKey: 'telangana_express',
-    from: 'NDLS (New Delhi)',
-    to: 'HYB (Hyderabad)',
-    fromKey: 'new_delhi',
-    toKey: 'hyderabad',
-    type: 'Superfast',
-    platform: 'PF 4',
-    sta: '16:00',
-    via: ['Bhopal (BPL)', 'Secunderabad (SC)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)', 'Bhopal (BPL)'],
-    coaches: ['ENG', 'SLR', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-
-  // 2. Vande Bharat Express (SC ⇄ VSKP)
-  {
-    no: '20833',
-    name: 'Vande Bharat Express',
-    trainKey: 'secunderabad_visakhapatnam_vande_bharat',
-    from: 'SC (Secunderabad)',
-    to: 'VSKP (Visakhapatnam)',
-    fromKey: 'secunderabad',
-    toKey: 'visakhapatnam',
-    type: 'Vande Bharat',
-    platform: 'PF 1',
-    sta: '15:00',
-    via: ['Vijayawada (BZA)'],
-    divertedVia: ['Guntur (GNT)', 'Vijayawada (BZA)'],
-    coaches: ['DTC', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'E1', 'E2', 'C7', 'C8', 'C9', 'C10', 'C11', 'C12', 'DTC'],
-  },
-  {
-    no: '20834',
-    name: 'Vande Bharat Express',
-    trainKey: 'secunderabad_visakhapatnam_vande_bharat',
-    from: 'VSKP (Visakhapatnam)',
-    to: 'SC (Secunderabad)',
-    fromKey: 'visakhapatnam',
-    toKey: 'secunderabad',
-    type: 'Vande Bharat',
-    platform: 'PF 1',
-    sta: '05:45',
-    via: ['Vijayawada (BZA)'],
-    divertedVia: ['Vijayawada (BZA)', 'Guntur (GNT)'],
-    coaches: ['DTC', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'E1', 'E2', 'C7', 'C8', 'C9', 'C10', 'C11', 'C12', 'DTC'],
-  },
-
-  // 3. Charminar Express (HYB ⇄ TBM)
-  {
-    no: '12760',
-    name: 'Charminar Express',
-    trainKey: 'charminar_express',
-    from: 'HYB (Hyderabad)',
-    to: 'TBM (Tambaram)',
-    fromKey: 'hyderabad',
-    toKey: 'tambaram',
-    type: 'Superfast',
-    platform: 'PF 5',
-    sta: '18:00',
-    via: ['Secunderabad (SC)', 'Vijayawada (BZA)', 'Chennai Central (MAS)'],
-    divertedVia: ['Guntur (GNT)', 'Chennai Central (MAS)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-  {
-    no: '12759',
-    name: 'Charminar Express',
-    trainKey: 'charminar_express',
-    from: 'TBM (Tambaram)',
-    to: 'HYB (Hyderabad)',
-    fromKey: 'tambaram',
-    toKey: 'hyderabad',
-    type: 'Superfast',
-    platform: 'PF 8',
-    sta: '17:30',
-    via: ['Chennai Central (MAS)', 'Vijayawada (BZA)', 'Secunderabad (SC)'],
-    divertedVia: ['Chennai Central (MAS)', 'Guntur (GNT)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-
-  // 4. Godavari Express (HYB ⇄ VSKP)
-  {
-    no: '12728',
-    name: 'Godavari Express',
-    trainKey: 'godavari_express',
-    from: 'HYB (Hyderabad)',
-    to: 'VSKP (Visakhapatnam)',
-    fromKey: 'hyderabad',
-    toKey: 'visakhapatnam',
-    type: 'Superfast',
-    platform: 'PF 2',
-    sta: '17:05',
-    via: ['Secunderabad (SC)', 'Vijayawada (BZA)'],
-    divertedVia: ['Guntur (GNT)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-  {
-    no: '12727',
-    name: 'Godavari Express',
-    trainKey: 'godavari_express',
-    from: 'VSKP (Visakhapatnam)',
-    to: 'HYB (Hyderabad)',
-    fromKey: 'visakhapatnam',
-    toKey: 'hyderabad',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '17:20',
-    via: ['Vijayawada (BZA)', 'Secunderabad (SC)'],
-    divertedVia: ['Vijayawada (BZA)', 'Guntur (GNT)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'GS', 'SLR'],
-  },
-
-  // 5. Gautami Express (LPI ⇄ COA)
-  {
-    no: '12738',
-    name: 'Gautami Express',
-    trainKey: 'gautami_express',
-    from: 'LPI (Lingampalli)',
-    to: 'COA (Kakinada Port)',
-    fromKey: 'lingampalli',
-    toKey: 'kakinada_port',
-    type: 'Superfast',
-    platform: 'PF 3',
-    sta: '21:15',
-    via: ['Secunderabad (SC)', 'Vijayawada (BZA)'],
-    divertedVia: ['Guntur (GNT)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'B4', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12737',
-    name: 'Gautami Express',
-    trainKey: 'gautami_express',
-    from: 'COA (Kakinada Port)',
-    to: 'LPI (Lingampalli)',
-    fromKey: 'kakinada_port',
-    toKey: 'lingampalli',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '19:10',
-    via: ['Vijayawada (BZA)', 'Secunderabad (SC)'],
-    divertedVia: ['Vijayawada (BZA)', 'Guntur (GNT)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'B1', 'B2', 'B3', 'B4', 'A1', 'GS', 'SLR'],
-  },
-
-  // 6. Guntur Secunderabad Intercity (GNT ⇄ SC)
-  {
-    no: '12705',
-    name: 'Guntur Secunderabad Intercity',
-    trainKey: 'guntur_secunderabad_intercity',
-    from: 'GNT (Guntur)',
-    to: 'SC (Secunderabad)',
-    fromKey: 'guntur',
-    toKey: 'secunderabad',
-    type: 'Intercity SF',
-    platform: 'PF 4',
-    sta: '14:30',
-    via: ['Vijayawada (BZA)'],
-    divertedVia: ['Hyderabad (HYB)'],
-    coaches: ['ENG', 'DL1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'C1', 'C2', 'DL2'],
-  },
-  {
-    no: '12706',
-    name: 'Secunderabad Guntur Intercity',
-    trainKey: 'guntur_secunderabad_intercity',
-    from: 'SC (Secunderabad)',
-    to: 'GNT (Guntur)',
-    fromKey: 'secunderabad',
-    toKey: 'guntur',
-    type: 'Intercity SF',
-    platform: 'PF 7',
-    sta: '07:45',
-    via: ['Vijayawada (BZA)'],
-    divertedVia: ['Hyderabad (HYB)'],
-    coaches: ['ENG', 'DL1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'C1', 'C2', 'DL2'],
-  },
-
-  // 7. Secunderabad - Repalle Express (SC ⇄ RAL)
-  {
-    no: '17645',
-    name: 'Secunderabad - Repalle Express',
-    trainKey: 'secunderabad_repalle_express',
-    from: 'SC (Secunderabad)',
-    to: 'RAL (Repalle)',
-    fromKey: 'secunderabad',
-    toKey: 'repalle',
-    type: 'Express',
-    platform: 'PF 6',
-    sta: '12:40',
-    via: ['Guntur (GNT)', 'Vijayawada (BZA)'],
-    divertedVia: ['Guntur (GNT)'],
-    coaches: ['ENG', 'SLR', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'B1', 'GS', 'SLR'],
-  },
-  {
-    no: '17646',
-    name: 'Repalle - Secunderabad Express',
-    trainKey: 'secunderabad_repalle_express',
-    from: 'RAL (Repalle)',
-    to: 'SC (Secunderabad)',
-    fromKey: 'repalle',
-    toKey: 'secunderabad',
-    type: 'Express',
-    platform: 'PF 1',
-    sta: '07:10',
-    via: ['Vijayawada (BZA)', 'Guntur (GNT)'],
-    divertedVia: ['Guntur (GNT)'],
-    coaches: ['ENG', 'SLR', 'GS', 'GS', 'S1', 'S2', 'S3', 'S4', 'B1', 'GS', 'SLR'],
-  },
-
-  // 8. Venkatadri Express (KCG ⇄ CTO)
-  {
-    no: '12797',
-    name: 'Venkatadri Express',
-    trainKey: 'venkatadri_express',
-    from: 'KCG (Kacheguda)',
-    to: 'CTO (Chittoor)',
-    fromKey: 'kacheguda',
-    toKey: 'chittoor',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '20:05',
-    via: ['Tirupati (TPTY)'],
-    divertedVia: ['Tirupati (TPTY)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12798',
-    name: 'Venkatadri Express',
-    trainKey: 'venkatadri_express',
-    from: 'CTO (Chittoor)',
-    to: 'KCG (Kacheguda)',
-    fromKey: 'chittoor',
-    toKey: 'kacheguda',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '17:30',
-    via: ['Tirupati (TPTY)'],
-    divertedVia: ['Tirupati (TPTY)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-
-  // 9. Pinakini Express (BZA ⇄ MAS)
-  {
-    no: '12711',
-    name: 'Pinakini Express',
-    trainKey: 'pinakini_express',
-    from: 'BZA (Vijayawada)',
-    to: 'MAS (Chennai Central)',
-    fromKey: 'vijayawada',
-    toKey: 'mgr_chennai_central',
-    type: 'Intercity SF',
-    platform: 'PF 1',
-    sta: '06:10',
-    via: ['Guntur (GNT)'],
-    divertedVia: ['Guntur (GNT)'],
-    coaches: ['ENG', 'DL1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'C1', 'C2', 'DL2'],
-  },
-  {
-    no: '12712',
-    name: 'Pinakini Express',
-    trainKey: 'pinakini_express',
-    from: 'MAS (Chennai Central)',
-    to: 'BZA (Vijayawada)',
-    fromKey: 'mgr_chennai_central',
-    toKey: 'vijayawada',
-    type: 'Intercity SF',
-    platform: 'PF 5',
-    sta: '14:10',
-    via: ['Guntur (GNT)'],
-    divertedVia: ['Guntur (GNT)'],
-    coaches: ['ENG', 'DL1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'C1', 'C2', 'DL2'],
-  },
-
-  // 10. Chennai Rajdhani Express (MAS ⇄ NDLS)
-  {
-    no: '12433',
-    name: 'Chennai Rajdhani Express',
-    trainKey: 'chennai_rajdhani_express',
-    from: 'MAS (Chennai Central)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'mgr_chennai_central',
-    toKey: 'new_delhi',
-    type: 'Rajdhani',
-    platform: 'PF 2',
-    sta: '06:05',
-    via: ['Vijayawada (BZA)', 'Bhopal (BPL)'],
-    divertedVia: ['Vijayawada (BZA)', 'Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'EOG', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'PC', 'EOG'],
-  },
-  {
-    no: '12434',
-    name: 'Chennai Rajdhani Express',
-    trainKey: 'chennai_rajdhani_express',
-    from: 'NDLS (New Delhi)',
-    to: 'MAS (Chennai Central)',
-    fromKey: 'new_delhi',
-    toKey: 'mgr_chennai_central',
-    type: 'Rajdhani',
-    platform: 'PF 3',
-    sta: '15:35',
-    via: ['Bhopal (BPL)', 'Vijayawada (BZA)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'EOG', 'B1', 'B2', 'B3', 'B4', 'A1', 'A2', 'H1', 'PC', 'EOG'],
-  },
-
-  // 11. Tamil Nadu Express (MAS ⇄ NDLS)
-  {
-    no: '12621',
-    name: 'Tamil Nadu Express',
-    trainKey: 'tamil_nadu_express',
-    from: 'MAS (Chennai Central)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'mgr_chennai_central',
-    toKey: 'new_delhi',
-    type: 'Superfast',
-    platform: 'PF 4',
-    sta: '22:00',
-    via: ['Vijayawada (BZA)', 'Bhopal (BPL)'],
-    divertedVia: ['Vijayawada (BZA)', 'Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12622',
-    name: 'Tamil Nadu Express',
-    trainKey: 'tamil_nadu_express',
-    from: 'NDLS (New Delhi)',
-    to: 'MAS (Chennai Central)',
-    fromKey: 'new_delhi',
-    toKey: 'mgr_chennai_central',
-    type: 'Superfast',
-    platform: 'PF 5',
-    sta: '21:05',
-    via: ['Bhopal (BPL)', 'Vijayawada (BZA)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-
-  // 12. Grand Trunk Express (MAS ⇄ NDLS)
-  {
-    no: '12615',
-    name: 'Grand Trunk Express',
-    trainKey: 'grand_trunk_express',
-    from: 'MAS (Chennai Central)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'mgr_chennai_central',
-    toKey: 'new_delhi',
-    type: 'Superfast',
-    platform: 'PF 3',
-    sta: '18:50',
-    via: ['Vijayawada (BZA)', 'Bhopal (BPL)'],
-    divertedVia: ['Vijayawada (BZA)', 'Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12616',
-    name: 'Grand Trunk Express',
-    trainKey: 'grand_trunk_express',
-    from: 'NDLS (New Delhi)',
-    to: 'MAS (Chennai Central)',
-    fromKey: 'new_delhi',
-    toKey: 'mgr_chennai_central',
-    type: 'Superfast',
-    platform: 'PF 6',
-    sta: '16:10',
-    via: ['Bhopal (BPL)', 'Vijayawada (BZA)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-
-  // 13. Kerala Express (TVC ⇄ NDLS)
-  {
-    no: '12625',
-    name: 'Kerala Express',
-    trainKey: 'kerala_express',
-    from: 'TVC (Thiruvananthapuram)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'thiruvananthapuram_central',
-    toKey: 'new_delhi',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '11:15',
-    via: ['Chennai Central (MAS)', 'Vijayawada (BZA)', 'Bhopal (BPL)'],
-    divertedVia: ['Vijayawada (BZA)', 'Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12626',
-    name: 'Kerala Express',
-    trainKey: 'kerala_express',
-    from: 'NDLS (New Delhi)',
-    to: 'TVC (Thiruvananthapuram)',
-    fromKey: 'new_delhi',
-    toKey: 'thiruvananthapuram_central',
-    type: 'Superfast',
-    platform: 'PF 2',
-    sta: '20:10',
-    via: ['Bhopal (BPL)', 'Vijayawada (BZA)', 'Chennai Central (MAS)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)', 'Vijayawada (BZA)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'S5', 'B1', 'B2', 'B3', 'A1', 'GS', 'SLR'],
-  },
-
-  // 14. Swarna Jayanti Express (VSKP ⇄ NZM)
-  {
-    no: '12803',
-    name: 'Swarna Jayanti Express',
-    trainKey: 'swarna_jayanti_express',
-    from: 'VSKP (Visakhapatnam)',
-    to: 'NZM (Hazrat Nizamuddin)',
-    fromKey: 'visakhapatnam',
-    toKey: 'hazrat_nizamuddin',
-    type: 'Superfast',
-    platform: 'PF 1',
-    sta: '08:20',
-    via: ['Vijayawada (BZA)', 'Bhopal (BPL)'],
-    divertedVia: ['Bhopal (BPL)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'B1', 'B2', 'A1', 'GS', 'SLR'],
-  },
-  {
-    no: '12804',
-    name: 'Swarna Jayanti Express',
-    trainKey: 'swarna_jayanti_express',
-    from: 'NZM (Hazrat Nizamuddin)',
-    to: 'VSKP (Visakhapatnam)',
-    fromKey: 'hazrat_nizamuddin',
-    toKey: 'visakhapatnam',
-    type: 'Superfast',
-    platform: 'PF 6',
-    sta: '05:50',
-    via: ['Bhopal (BPL)', 'Vijayawada (BZA)'],
-    divertedVia: ['Bhopal (BPL)'],
-    coaches: ['ENG', 'SLR', 'GS', 'S1', 'S2', 'S3', 'S4', 'B1', 'B2', 'A1', 'GS', 'SLR'],
-  },
-
-  // 15. Varanasi New Delhi Vande Bharat (BSB ⇄ NDLS)
-  {
-    no: '22435',
-    name: 'Varanasi New Delhi Vande Bharat',
-    trainKey: 'varanasi_new_delhi_vande_bharat',
-    from: 'BSB (Varanasi)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'varanasi',
-    toKey: 'new_delhi',
-    type: 'Vande Bharat',
-    platform: 'PF 1',
-    sta: '15:00',
-    via: [],
-    divertedVia: ['Hazrat Nizamuddin (NZM)'],
-    coaches: ['DTC', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'E1', 'DTC'],
-  },
-  {
-    no: '22436',
-    name: 'New Delhi Varanasi Vande Bharat',
-    trainKey: 'varanasi_new_delhi_vande_bharat',
-    from: 'NDLS (New Delhi)',
-    to: 'BSB (Varanasi)',
-    fromKey: 'new_delhi',
-    toKey: 'varanasi',
-    type: 'Vande Bharat',
-    platform: 'PF 1',
-    sta: '06:00',
-    via: [],
-    divertedVia: ['Hazrat Nizamuddin (NZM)'],
-    coaches: ['DTC', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'E1', 'DTC'],
-  },
-
-  // 16. Bhopal Shatabdi Express (NDLS ⇄ BPL)
-  {
-    no: '12001',
-    name: 'Bhopal Shatabdi Express',
-    trainKey: 'bhopal_shatabdi_express',
-    from: 'NDLS (New Delhi)',
-    to: 'BPL (Bhopal)',
-    fromKey: 'new_delhi',
-    toKey: 'bhopal',
-    type: 'Shatabdi',
-    platform: 'PF 1',
-    sta: '06:00',
-    via: ['Hazrat Nizamuddin (NZM)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'EOG', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'E1', 'E2', 'EOG'],
-  },
-  {
-    no: '12002',
-    name: 'Bhopal Shatabdi Express',
-    trainKey: 'bhopal_shatabdi_express',
-    from: 'BPL (Bhopal)',
-    to: 'NDLS (New Delhi)',
-    fromKey: 'bhopal',
-    toKey: 'new_delhi',
-    type: 'Shatabdi',
-    platform: 'PF 1',
-    sta: '15:00',
-    via: ['Hazrat Nizamuddin (NZM)'],
-    divertedVia: ['Hazrat Nizamuddin (NZM)'],
-    coaches: ['ENG', 'EOG', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'E1', 'E2', 'EOG'],
-  },
-];
+import { getIstNowMinutes, resolveTrainLifecycle } from '../utils/stationLifecycleEngine';
+import { RAILWAY_JUNCTIONS, RAILWAY_TRAINS, doesTrainServeStation } from '../utils/railwayStations';
+import { publishStationBroadcast } from '../utils/liveBroadcastSync';
 
 const LIVE_MOVEMENT_PHASES = [
   { id: 'approaching', label: 'Approaching', full: 'Approaching Station' },
@@ -546,43 +35,6 @@ const LANGUAGE_CONFIG = {
   hi: { id: 'hi', label: 'Hindi', native: 'हिन्दी' },
   en: { id: 'en', label: 'English', native: 'English' },
 };
-
-const doesTrainServeStation = (train, station) => {
-  if (!train || !station) return false;
-  const code = station.code;
-  const matchCode = (str) => {
-    if (!str) return false;
-    const tokens = str.replace(/[(),]/g, ' ').split(/\s+/);
-    return tokens.includes(code);
-  };
-  if (matchCode(train.from)) return true;
-  if (matchCode(train.to)) return true;
-  if (train.fromKey === station.audioKey || train.toKey === station.audioKey) return true;
-  if ((train.via || []).some((v) => matchCode(v))) return true;
-  if ((train.divertedVia || []).some((v) => matchCode(v))) return true;
-  return false;
-};
-
-const RAILWAY_JUNCTIONS = [
-  { id: 'SC', code: 'SC', name: 'Secunderabad Junction', zone: 'SCR', platforms: 10, city: 'Secunderabad', audioKey: 'secunderabad', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'HYB', code: 'HYB', name: 'Hyderabad Deccan (Nampally)', zone: 'SCR', platforms: 6, city: 'Hyderabad', audioKey: 'hyderabad', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'KCG', code: 'KCG', name: 'Kacheguda', zone: 'SCR', platforms: 5, city: 'Hyderabad', audioKey: 'kacheguda', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'LPI', code: 'LPI', name: 'Lingampalli', zone: 'SCR', platforms: 6, city: 'Hyderabad', audioKey: 'lingampalli', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'BZA', code: 'BZA', name: 'Vijayawada Junction', zone: 'SCR', platforms: 10, city: 'Vijayawada', audioKey: 'vijayawada', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'GNT', code: 'GNT', name: 'Guntur Junction', zone: 'SCR', platforms: 7, city: 'Guntur', audioKey: 'guntur', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'VSKP', code: 'VSKP', name: 'Visakhapatnam Junction', zone: 'ECoR', platforms: 8, city: 'Visakhapatnam', audioKey: 'visakhapatnam', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'TPTY', code: 'TPTY', name: 'Tirupati Main', zone: 'SCR', platforms: 5, city: 'Tirupati', audioKey: 'tirupati', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'CTO', code: 'CTO', name: 'Chittoor', zone: 'SCR', platforms: 3, city: 'Chittoor', audioKey: 'chittoor', languages: ['te', 'ta', 'hi', 'en'], policy: 'Telugu ➔ Tamil ➔ Hindi ➔ English' },
-  { id: 'RAL', code: 'RAL', name: 'Repalle', zone: 'SCR', platforms: 2, city: 'Repalle', audioKey: 'repalle', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'COA', code: 'COA', name: 'Kakinada Port', zone: 'SCR', platforms: 3, city: 'Kakinada', audioKey: 'kakinada_port', languages: ['te', 'hi', 'en'], policy: 'Telugu ➔ Hindi ➔ English' },
-  { id: 'MAS', code: 'MAS', name: 'Chennai Central', zone: 'SR', platforms: 12, city: 'Chennai', audioKey: 'mgr_chennai_central', languages: ['ta', 'hi', 'en'], policy: 'Tamil ➔ Hindi ➔ English' },
-  { id: 'TBM', code: 'TBM', name: 'Tambaram', zone: 'SR', platforms: 8, city: 'Chennai', audioKey: 'tambaram', languages: ['ta', 'hi', 'en'], policy: 'Tamil ➔ Hindi ➔ English' },
-  { id: 'TVC', code: 'TVC', name: 'Thiruvananthapuram Central', zone: 'SR', platforms: 5, city: 'Thiruvananthapuram', audioKey: 'thiruvananthapuram_central', languages: ['ml', 'hi', 'en'], policy: 'Malayalam ➔ Hindi ➔ English' },
-  { id: 'NDLS', code: 'NDLS', name: 'New Delhi', zone: 'NR', platforms: 16, city: 'New Delhi', audioKey: 'new_delhi', languages: ['hi', 'en'], policy: 'Hindi ➔ English' },
-  { id: 'NZM', code: 'NZM', name: 'Hazrat Nizamuddin', zone: 'NR', platforms: 7, city: 'New Delhi', audioKey: 'hazrat_nizamuddin', languages: ['hi', 'en'], policy: 'Hindi ➔ English' },
-  { id: 'BSB', code: 'BSB', name: 'Varanasi Junction', zone: 'NR', platforms: 9, city: 'Varanasi', audioKey: 'varanasi', languages: ['hi', 'en'], policy: 'Hindi ➔ English' },
-  { id: 'BPL', code: 'BPL', name: 'Bhopal Junction', zone: 'WCR', platforms: 6, city: 'Bhopal', audioKey: 'bhopal', languages: ['hi', 'en'], policy: 'Hindi ➔ English' },
-];
 
 const ANNOUNCEMENT_CATEGORIES = [
   { id: 'movement', label: 'Train Movement Announcements', desc: 'Arrival, departure, delay, cancel, diversion & platform alerts' },
@@ -1421,82 +873,46 @@ function StationAnnouncementCard({ langCode, text, fontClass, progress = 0, isAc
   );
 }
 
-const IST_TIME_FORMATTER_AUTO = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Kolkata',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-function getIstMinutesForAuto() {
-  const parts = IST_TIME_FORMATTER_AUTO.formatToParts(new Date());
-  const map = {};
-  parts.forEach((p) => { map[p.type] = p.value; });
-  return (parseInt(map.hour || '0', 10) || 0) * 60 + (parseInt(map.minute || '0', 10) || 0);
-}
-
-function parseHHMMToMinutes(hhmm) {
-  if (!hhmm || !hhmm.includes(':')) return 0;
-  const [h, m] = hhmm.split(':');
-  return (parseInt(h, 10) || 0) * 60 + (parseInt(m, 10) || 0);
-}
-
 /**
- * Builds an authentic CRIS/IPIS back-to-back automated station announcement cycle:
- * Interleaves active/upcoming train movements, coach rake guidance, RPF safety alerts,
- * and language-matched commercial audio+video spots while preserving manual overrides.
+ * Builds an authentic CRIS/IPIS back-to-back automated station announcement cycle
+ * powered by the exact same shared resolveTrainLifecycle engine as StationTaddbBoard.
  */
-function buildStationAutoQueue({ station, trains, commercialAds, securityAlerts, liveOverrides, customRakes }) {
+function buildStationAutoQueue({ station, trains, commercialAds, securityAlerts, liveOverrides, customRakes, nowMinutes, nowMs }) {
   if (!station) return [];
   const stationLangs = station.languages || ['te', 'hi', 'en'];
-  const nowMin = getIstMinutesForAuto();
 
-  const sortedTrains = (trains || []).map((train) => {
-    const staMin = parseHHMMToMinutes(train.sta || '06:45');
-    let diffMin = staMin - nowMin;
-    if (diffMin < -60) diffMin += 1440;
-    if (diffMin >= 1380) diffMin -= 1440;
-    const hasOverride = Boolean(liveOverrides?.[train.no]?.isManual);
-    const tier = hasOverride || (diffMin >= -10 && diffMin <= 15) ? 0 : diffMin < -10 ? 2 : 1;
-    const sortDelta = diffMin < -10 ? diffMin + 1440 : diffMin;
-    return { train, diffMin, tier, sortDelta };
-  }).sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : a.sortDelta - b.sortDelta));
+  const evaluatedTrains = (trains || []).map((train) => {
+    const ov = liveOverrides?.[train.no] || null;
+    const lifecycle = resolveTrainLifecycle(train, station, nowMinutes, ov, nowMs);
+    return { train, ov, lifecycle };
+  }).sort((a, b) => (
+    a.lifecycle.tier !== b.lifecycle.tier
+      ? a.lifecycle.tier - b.lifecycle.tier
+      : a.lifecycle.sortDelta - b.lifecycle.sortDelta
+  ));
 
-  const activeTrains = sortedTrains.slice(0, Math.min(5, sortedTrains.length));
+  const activeTrains = evaluatedTrains.slice(0, Math.min(5, evaluatedTrains.length));
   const readyAlerts = (securityAlerts || []).filter((alert) =>
     stationLangs.some((l) => hasSecurityAlertAudio(alert.id, l))
   );
-  const availableAds = [...(commercialAds || [])].sort((a, b) => (b.videoSrc ? 1 : 0) - (a.videoSrc ? 1 : 0));
+  const availableAds = [...(commercialAds || [])].sort(
+    (a, b) => (b.videoSrc || b.imageSrc ? 1 : 0) - (a.videoSrc || a.imageSrc ? 1 : 0)
+  );
 
   const queue = [];
   let alertCursor = 0;
   let adCursor = 0;
 
-  activeTrains.forEach(({ train, diffMin }, idx) => {
-    const ov = liveOverrides?.[train.no] || null;
+  activeTrains.forEach(({ train, ov, lifecycle }, idx) => {
     const coaches = customRakes?.[train.no] ? [...customRakes[train.no]] : [...(train.coaches || [])];
-
-    const rawPf = parseInt(((ov?.platform || train.platform || 'PF 1').replace(/\D/g, '')), 10) || 1;
-    const clampedPf = `PF ${Math.min(station.platforms || 10, Math.max(1, rawPf))}`;
-
     const [schedH, schedM] = (train.sta || '06:45').split(':');
     const scheduledHours = schedH || '06';
     const scheduledMins = schedM || '45';
+    const [custH, custM] = (lifecycle.effectiveEtaHHMM && lifecycle.effectiveEtaHHMM !== '--:--'
+      ? lifecycle.effectiveEtaHHMM
+      : (train.sta || '06:45')).split(':');
 
-    let phase = 'approaching';
-    if (ov?.phase) {
-      phase = ov.phase;
-    } else if (diffMin >= -10 && diffMin <= 0) {
-      phase = train.toKey === station.audioKey ? 'terminated' : 'arrival';
-    } else if (diffMin > 0 && diffMin <= 15) {
-      phase = 'approaching';
-    } else if (train.fromKey === station.audioKey) {
-      phase = 'departure';
-    } else {
-      phase = idx % 2 === 0 ? 'approaching' : 'arrival';
-    }
-
-    const [custH, custM] = (ov?.etaTime || train.sta || '06:45').split(':');
+    const phase = lifecycle.paPhase;
     const phaseLabel =
       LIVE_MOVEMENT_PHASES.find((p) => p.id === phase)?.label ||
       ALERTS_EXCEPTIONS_PHASES.find((p) => p.id === phase)?.label ||
@@ -1507,16 +923,16 @@ function buildStationAutoQueue({ station, trains, commercialAds, securityAlerts,
       category: 'movement',
       train,
       phase,
-      platform: clampedPf,
+      platform: lifecycle.pfLabel,
       coaches,
       scheduledHours,
       scheduledMins,
-      customHours: ov ? (custH || scheduledHours) : scheduledHours,
-      customMins: ov ? (custM || scheduledMins) : scheduledMins,
-      delayHours: ov?.delayHours || 0,
-      delayMinutes: ov?.delayMinutes || 0,
-      skippedViaStations: ov?.skippedViaStations || [],
-      divertedAddedStations: ov?.divertedAddedStations || [],
+      customHours: lifecycle.overrideActive ? (custH || scheduledHours) : scheduledHours,
+      customMins: lifecycle.overrideActive ? (custM || scheduledMins) : scheduledMins,
+      delayHours: lifecycle.delayHours || 0,
+      delayMinutes: lifecycle.delayMinutes || 0,
+      skippedViaStations: lifecycle.overrideActive ? (ov?.skippedViaStations || []) : [],
+      divertedAddedStations: lifecycle.overrideActive ? (ov?.divertedAddedStations || []) : [],
       isUrgent: phase === 'cancelled' || phase === 'platform_change' || phase === 'diverted',
       shortLabel: `${train.no} ${train.name} • ${phaseLabel}`,
     });
@@ -1527,7 +943,7 @@ function buildStationAutoQueue({ station, trains, commercialAds, securityAlerts,
         category: 'coach',
         train,
         phase: 'arrival',
-        platform: clampedPf,
+        platform: lifecycle.pfLabel,
         coaches,
         scheduledHours,
         scheduledMins,
@@ -1617,6 +1033,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     clipTime: 0,
   });
   const [liveTrainOverrides, setLiveTrainOverrides] = useState({});
+  const [liveClockTick, setLiveClockTick] = useState(() => ({
+    nowMinutes: getIstNowMinutes(),
+    nowMs: Date.now(),
+  }));
   const [customTrainRakes, setCustomTrainRakes] = useState({});
   const [systemMode, setSystemMode] = useState('manual'); // 'manual' | 'auto'
   const [isAutoRunning, setIsAutoRunning] = useState(false);
@@ -1629,6 +1049,27 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   });
   const lastProgressUpdateRef = useRef(0);
   const railwayPlayerRef = useRef(null);
+  const liveSyncMetaRef = useRef({
+    payload: null,
+    lastProgressSentMs: 0,
+    lastSentLang: null,
+  });
+
+  const clearPublishedLiveBroadcast = (useBeacon = false) => {
+    const activePayload = liveSyncMetaRef.current.payload;
+    if (!activePayload) return;
+    liveSyncMetaRef.current.payload = null;
+    liveSyncMetaRef.current.lastSentLang = null;
+    publishStationBroadcast(
+      {
+        stationCode: activePayload.stationCode,
+        broadcastId: activePayload.broadcastId,
+        active: false,
+        endedAtMs: Date.now(),
+      },
+      { beacon: useBeacon }
+    );
+  };
   const autoRunningRef = useRef(false);
   const autoSessionRef = useRef(0);
   const autoCooldownTimeoutRef = useRef(null);
@@ -1655,9 +1096,15 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setAutoCooldownSec(0);
   };
 
-  // Stop any active audio broadcast and auto scheduler timers on unmount
+  // Stop any active audio broadcast, clear live phone sync, and stop auto scheduler timers on unmount/tab close
   useEffect(() => {
+    const handleBeforeUnload = () => {
+      clearPublishedLiveBroadcast(true);
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      clearPublishedLiveBroadcast(true);
       autoSessionRef.current += 1;
       autoRunningRef.current = false;
       clearAutoTimers();
@@ -1666,6 +1113,42 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       }
     };
   }, []);
+
+  // Keep Auto IPIS scheduler clock synchronized every 15s with Display Board (TADDB)
+  useEffect(() => {
+    const clockTimer = setInterval(() => {
+      setLiveClockTick({
+        nowMinutes: getIstNowMinutes(),
+        nowMs: Date.now(),
+      });
+    }, 15000);
+    return () => clearInterval(clockTimer);
+  }, []);
+
+  // Sync manual station display board overrides to connected passenger phones cleanly
+  useEffect(() => {
+    publishStationBroadcast({
+      stationCode: selectedStation.code,
+      syncType: 'overrides',
+      overrides: liveTrainOverrides,
+    });
+  }, [selectedStation.code, liveTrainOverrides]);
+
+  // Keep long multi-language broadcasts alive on server relay for full mic duration
+  useEffect(() => {
+    if (!isBroadcastingActive) return undefined;
+    const sendHeartbeat = () => {
+      const activePayload = liveSyncMetaRef.current?.payload;
+      if (!activePayload || !activePayload.active) return;
+      publishStationBroadcast({
+        stationCode: activePayload.stationCode,
+        syncType: 'heartbeat',
+        broadcastId: activePayload.broadcastId,
+      });
+    };
+    const hbTimer = setInterval(sendHeartbeat, 15000);
+    return () => clearInterval(hbTimer);
+  }, [isBroadcastingActive]);
 
   // Ensure commercial video sync state cleanly resets whenever any broadcast stops
   useEffect(() => {
@@ -1684,11 +1167,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const totalPlatformPages = Math.max(1, Math.ceil(currentPlatforms.length / 8));
 
   const handleSelectPhase = (phaseId) => {
-    if (railwayPlayerRef.current) {
-      railwayPlayerRef.current.stop();
-    }
-    setIsBroadcastingActive(false);
-    setBroadcastProgress({ activeLang: null, langProgress: {} });
+    stopActiveBroadcast();
     setSelectedPhase(phaseId);
     // Lock platform strictly to assigned platform when not in platform_change
     if (phaseId !== 'platform_change' && selectedTrain) {
@@ -1697,11 +1176,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   };
 
   const toggleLanguage = (id) => {
-    if (railwayPlayerRef.current) {
-      railwayPlayerRef.current.stop();
-    }
-    setIsBroadcastingActive(false);
-    setBroadcastProgress({ activeLang: null, langProgress: {} });
+    stopActiveBroadcast();
     setSelectedLanguages((prev) => {
       if (prev.includes(id)) {
         if (prev.length === 1) return prev; // Keep at least one active language
@@ -1713,11 +1188,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   };
 
   const handleSelectTrain = (train, targetStation = selectedStation) => {
-    if (railwayPlayerRef.current) {
-      railwayPlayerRef.current.stop();
-    }
-    setIsBroadcastingActive(false);
-    setBroadcastProgress({ activeLang: null, langProgress: {} });
+    stopActiveBroadcast();
     setSelectedTrain(train);
     if (train.platform) {
       const pfNum = parseInt(train.platform.replace('PF ', ''), 10);
@@ -1764,11 +1235,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     setAutoStepIndex(0);
     autoStepIndexRef.current = 0;
 
-    if (railwayPlayerRef.current) {
-      railwayPlayerRef.current.stop();
-    }
-    setIsBroadcastingActive(false);
-    setBroadcastProgress({ activeLang: null, langProgress: {} });
+    stopActiveBroadcast();
     setSelectedStation(station);
     setLiveTrainOverrides({});
     setIsStationDropdownOpen(false);
@@ -1803,6 +1270,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   };
 
   const stopActiveBroadcast = () => {
+    clearPublishedLiveBroadcast(false);
     if (railwayPlayerRef.current) {
       railwayPlayerRef.current.stop();
     }
@@ -1869,7 +1337,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     null;
 
   const stationVideoAds = useMemo(
-    () => stationCommercialAds.filter((ad) => Boolean(ad.videoSrc)),
+    () => stationCommercialAds.filter((ad) => Boolean(ad.videoSrc || ad.imageSrc)),
     [stationCommercialAds]
   );
 
@@ -1880,7 +1348,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     if (selectedCategory === 'commercial' && activeCommercialAd) {
       return activeCommercialAd;
     }
-    return stationCommercialAds.find((ad) => ad.videoSrc) || activeCommercialAd || COMMERCIAL_ADS[0];
+    return stationCommercialAds.find((ad) => ad.videoSrc || ad.imageSrc) || activeCommercialAd || COMMERCIAL_ADS[0];
   }, [commercialSyncState.isPlaying, commercialSyncState.adId, selectedCategory, activeCommercialAd, stationCommercialAds]);
 
   const isCommercialMissingForStation = selectedCategory === 'commercial' && !activeCommercialAd;
@@ -2213,6 +1681,81 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     });
 
     const captureAutoSession = cfg.source === 'auto' ? cfg.autoSessionId : null;
+    const broadcastId = `${selectedStation.code}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const activeSecurityObj = category === 'security'
+      ? (SECURITY_ALERTS.find((a) => a.id === secAlertId) || SECURITY_ALERTS[0])
+      : null;
+    const localizedScripts = {};
+    if (category === 'movement' || category === 'coach' || category === 'security') {
+      ['en', 'te', 'hi', 'ta', 'ml'].forEach((lCode) => {
+        localizedScripts[lCode] = generateAnnouncementText(lCode, {
+          train,
+          coaches,
+          platform,
+          oldPlatform: train?.platform || 'PF 1',
+          phase,
+          category,
+          coachGuidanceMode: cfg.coachGuidanceMode || 'full_rake',
+          spotCoach: cfg.spotCoach || 'GS',
+          coachPlacement: cfg.coachPlacement || 'front',
+          securityAlertId: secAlertId,
+          viaStations: effActiveVia,
+          skippedStations: stepSkipped,
+          scheduledHours: cfg.customHours || cfg.scheduledHours || '06',
+          scheduledMins: cfg.customMins || cfg.scheduledMins || '45',
+          delayHours: cfg.delayHours || 0,
+          delayMinutes: cfg.delayMinutes || 0,
+          isUrgent,
+        });
+      });
+    }
+
+    const liveSyncBase = {
+      broadcastId,
+      stationCode: selectedStation.code,
+      active: true,
+      category,
+      trainNo: category === 'security' ? null : (train?.no || null),
+      trainName: category === 'security' ? null : (train?.name || null),
+      phase,
+      coachGuidanceMode: cfg.coachGuidanceMode || 'full_rake',
+      platform: category === 'security' ? null : platform,
+      securityAlertId: category === 'security' ? secAlertId : null,
+      securityTitle: activeSecurityObj?.title || null,
+      securityBadge: activeSecurityObj?.badge || null,
+      isUrgent: category === 'security' ? true : isUrgent,
+      scripts: localizedScripts,
+      audioMeta:
+        category === 'security'
+          ? {
+              type: 'security',
+              securityAlertId: secAlertId,
+            }
+          : category === 'movement' || category === 'coach'
+          ? {
+              trainNumber: train?.no || '12723',
+              trainKey: train?.trainKey || 'telangana_express',
+              fromStation: train?.fromKey || 'hyderabad',
+              toStation: train?.toKey || 'new_delhi',
+              viaStations: viaAudioKeys,
+              skippedStations: skippedAudioKeys,
+              coaches,
+              spotCoach: cfg.spotCoach || 'GS',
+              coachPlacement: cfg.coachPlacement || 'front',
+              platform: platNumber,
+              oldPlatform: oldPlatNumber,
+              status: statusKey,
+              isUrgent,
+              delayHours: cfg.delayHours || 0,
+              delayMinutes: cfg.delayMinutes || 0,
+              depHours: cfg.customHours || cfg.scheduledHours || '06',
+              depMins: cfg.customMins || cfg.scheduledMins || '45',
+            }
+          : null,
+      activeLang: null,
+      langProgress: {},
+      startedAtMs: Date.now(),
+    };
 
     const onProgress = ({ activeLang, langProgress, current, total, file, clipTime }) => {
       const now = performance.now();
@@ -2266,6 +1809,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     };
 
     const onEnded = () => {
+      if (liveSyncMetaRef.current.payload?.broadcastId === broadcastId) {
+        clearPublishedLiveBroadcast(false);
+      }
       setIsBroadcastingActive(false);
       const allDone = {};
       playedLangs.forEach((l) => { allDone[l] = 1.0; });
@@ -2283,6 +1829,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         ...prev,
         [train.no]: {
           isManual: true,
+          appliedAtMs: Date.now(),
           phase,
           platform,
           delayHours: cfg.delayHours || 0,
@@ -2296,6 +1843,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
     const onError = (err) => {
       console.warn('Railway PA Announcement Error:', err);
+      if (liveSyncMetaRef.current.payload?.broadcastId === broadcastId) {
+        clearPublishedLiveBroadcast(false);
+      }
       setIsBroadcastingActive(false);
       setBroadcastProgress({ activeLang: null, langProgress: {} });
       if (cfg.source === 'auto' && captureAutoSession !== null) {
@@ -2336,6 +1886,18 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       });
     }
     setIsBroadcastingActive(true);
+    const shouldSyncToMobile =
+      category === 'movement' || category === 'coach' || category === 'security';
+    if (shouldSyncToMobile) {
+      liveSyncMetaRef.current = {
+        payload: liveSyncBase,
+        lastProgressSentMs: Date.now(),
+        lastSentLang: null,
+      };
+      publishStationBroadcast(liveSyncBase);
+    } else {
+      clearPublishedLiveBroadcast(false);
+    }
 
     railwayPlayerRef.current.play({
       sequence: structuredSequence,
@@ -2344,6 +1906,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       withChirp: false,
     }).catch((err) => {
       console.warn('PA Play error:', err);
+      if (liveSyncMetaRef.current.payload?.broadcastId === broadcastId) {
+        clearPublishedLiveBroadcast(false);
+      }
       setIsBroadcastingActive(false);
       setBroadcastProgress({ activeLang: null, langProgress: {} });
       if (cfg.source === 'auto' && captureAutoSession !== null) {
@@ -2445,19 +2010,6 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
   const handleManualOverrideFromAuto = () => {
     stopAutoSystem();
     setSystemMode('manual');
-  };
-
-  const handleSkipAutoStep = () => {
-    if (!isAutoRunning) return;
-    const q = autoQueueRef.current || [];
-    if (q.length === 0) return;
-    clearAutoTimers();
-    stopActiveBroadcast();
-    autoSessionRef.current += 1;
-    const sessionToken = autoSessionRef.current;
-    autoRunningRef.current = true;
-    const nextIdx = (autoStepIndexRef.current + 1) % q.length;
-    runAutoQueueStep(nextIdx, sessionToken);
   };
 
   const handleSwitchSystemMode = (nextMode) => {
@@ -2710,8 +2262,10 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
         securityAlerts: SECURITY_ALERTS,
         liveOverrides: liveTrainOverrides,
         customRakes: customTrainRakes,
+        nowMinutes: liveClockTick.nowMinutes,
+        nowMs: liveClockTick.nowMs,
       }),
-    [selectedStation, stationServingTrains, stationCommercialAds, liveTrainOverrides, customTrainRakes]
+    [selectedStation, stationServingTrains, stationCommercialAds, liveTrainOverrides, customTrainRakes, liveClockTick]
   );
 
   useEffect(() => {
@@ -2851,7 +2405,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             <div className="relative z-50 w-full py-1 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               
               {/* Station / Junction Selector Dropdown */}
-              <div className={`relative z-50 transition-opacity ${isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''}`} ref={stationDropdownRef}>
+              <div className={`relative z-50 ${isConsoleControlsLocked ? 'pointer-events-none' : ''}`} ref={stationDropdownRef}>
                 <button
                   type="button"
                   onClick={() => {
@@ -2977,7 +2531,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
                 </div>
 
                 {/* Announcement Type Selector Dropdown */}
-                <div className={`relative z-50 transition-opacity ${isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''}`} ref={categoryDropdownRef}>
+                <div className={`relative z-50 ${isConsoleControlsLocked ? 'pointer-events-none' : ''}`} ref={categoryDropdownRef}>
                 <button
                   type="button"
                   onClick={() => {
@@ -3051,43 +2605,9 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             {/* Hairline Divider Line */}
             <div className="w-full h-px bg-zinc-800/80 my-5" />
 
-            {/* Live Auto IPIS Schedule Bar (Shown Clearly When System Mode Is Auto) */}
-            {systemMode === 'auto' && (() => {
-              const curIdx = autoStepIndex % Math.max(1, autoQueue.length);
-              const curStep = autoQueue[curIdx];
-              const nxtStep = autoQueue[(curIdx + 1) % Math.max(1, autoQueue.length)];
-              return (
-                <div className="w-full mb-5 px-4 py-2.5 rounded-lg border border-white/15 bg-zinc-950/75 flex flex-wrap items-center justify-between gap-3 select-none font-sans">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white shrink-0">
-                      {isAutoRunning ? 'Auto IPIS Live' : 'Auto IPIS Queue'}
-                    </span>
-                    <span className="text-zinc-600 hidden sm:inline">•</span>
-                    <span className="text-xs text-zinc-300 truncate">
-                      {isAutoRunning
-                        ? autoCooldownSec > 0
-                          ? `Next in ${autoCooldownSec}s → ${nxtStep?.shortLabel || ''}`
-                          : `Step ${curIdx + 1}/${autoQueue.length}: ${curStep?.shortLabel || ''}`
-                        : `${autoQueue.length} automated slots ready (${autoQueue[0]?.shortLabel || ''})`}
-                    </span>
-                  </div>
-
-                  {isAutoRunning && autoQueue.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={handleSkipAutoStep}
-                      className="px-3 py-1 rounded-md border border-white/20 hover:border-white/50 text-[11px] font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer shrink-0"
-                    >
-                      Skip Next →
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-
             {/* Controls Section: 2-Column Input Grid (Wider Columns) */}
             <div className={`w-full grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-6 sm:gap-y-7 items-start transition-opacity ${
-              isConsoleControlsLocked ? 'pointer-events-none opacity-60' : ''
+              isConsoleControlsLocked ? 'pointer-events-none' : ''
             }`}>
               
               {selectedCategory === 'commercial' ? (
@@ -4492,18 +4012,26 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
               </div>
             ) : (
             <div className="relative z-10 w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col gap-2.5 select-none animate-fadeIn">
-              <div className="h-6 flex items-center justify-between mb-1 select-none font-sans">
-                <div className="flex items-center gap-2">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans">
+              <div className="min-h-6 flex flex-wrap items-center justify-between gap-2 mb-1 select-none font-sans">
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                  <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 font-sans shrink-0">
                     Station Display Board
                   </label>
+                  <span className="text-zinc-700 hidden sm:inline">•</span>
+                  <span className={`text-xs font-sans truncate ${isBroadcastingActive ? 'text-white font-semibold' : 'text-zinc-300 font-medium'}`}>
+                    {selectedCategory === 'security'
+                      ? (SECURITY_ALERTS.find((a) => a.id === selectedSecurityAlert)?.title || 'RPF Safety Advisory')
+                      : selectedTrain
+                      ? `${selectedTrain.no} ${selectedTrain.name} (${selectedPlatform})`
+                      : ''}
+                  </span>
                   {isRakeEditLocked && (
-                    <span className="text-[10px] font-sans font-medium text-amber-300 px-2 py-0.5 rounded border border-amber-400/35 bg-amber-500/10">
+                    <span className="text-[10px] font-sans font-medium text-amber-300 px-2 py-0.5 rounded border border-amber-400/35 bg-amber-500/10 shrink-0">
                       CGDB Locked • Save Draft to Push
                     </span>
                   )}
                 </div>
-                <span className="text-[11px] font-sans font-medium text-zinc-500">
+                <span className="text-[11px] font-sans font-medium text-zinc-500 shrink-0">
                   {selectedStation.code} • {selectedStation.policy}
                 </span>
               </div>
@@ -4562,18 +4090,13 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
             {/* Bottom Action Bar: SaaS Level (Status Left, Clear Manual / Auto Controls Right) */}
             <div className="w-full mt-6 pt-5 border-t border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 select-none">
               
-              {/* Left: Audio System Status & Auto Priority Badge */}
+              {/* Left: Clean Audio System Status */}
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm sm:text-[15px] font-outfit text-zinc-300 font-medium tracking-wide">
-                  {selectedStation.name.replace(' Junction', '')} P.A. {systemMode === 'auto' ? (isAutoRunning ? 'Auto Running' : 'Auto Ready') : 'Online'}
+                  {selectedStation.name.replace(' Junction', '')} P.A. {systemMode === 'auto' ? (isAutoRunning ? (autoCooldownSec > 0 ? `Auto • Next in ${autoCooldownSec}s` : 'Auto Live') : 'Auto Ready') : 'Online'}
                 </span>
-                {systemMode === 'manual' && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-white/15 bg-transparent text-[11px] font-sans font-medium text-zinc-400 uppercase tracking-wider">
-                    Manual Control
-                  </span>
-                )}
                 {isEffectiveUrgent && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-red-600/15 border border-red-500/40 text-[11px] font-sans font-semibold text-red-400 uppercase tracking-wider">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-red-600/15 border border-red-500/40 text-[11px] font-sans font-semibold text-red-400 uppercase tracking-wider shrink-0">
                     Auto High Priority
                   </span>
                 )}

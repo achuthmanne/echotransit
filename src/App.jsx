@@ -5,6 +5,7 @@ import DialogueShowcaseSection from './components/DialogueShowcaseSection';
 import CircularAcousticWave from './components/CircularAcousticWave';
 import EnterpriseNavbar from './components/EnterpriseNavbar';
 import TransitConsolePage from './components/TransitConsolePage';
+import StationLiveWelcomePage from './components/StationLiveWelcomePage';
 import { useAppRouter } from './utils/router';
 import { RailwayAnnouncementPlayer, buildRailwayAudioSequence } from './utils/announcementAudioEngine';
 
@@ -582,7 +583,7 @@ const TRANSIT_DATA = {
 };
 
 export default function App() {
-  const { view, mode, navigateTo } = useAppRouter();
+  const { view, mode, stationCode, navigateTo } = useAppRouter();
   const [bentoVisible, setBentoVisible] = useState(false);
   const [solutionVisible, setSolutionVisible] = useState(false);
   const [ecosystemVisible, setEcosystemVisible] = useState(false);
@@ -973,6 +974,10 @@ export default function App() {
 
     return () => observer.disconnect();
   }, []);
+
+  if (view === 'live') {
+    return <StationLiveWelcomePage stationCode={stationCode} />;
+  }
 
   if (view === 'console') {
     return (

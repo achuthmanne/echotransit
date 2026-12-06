@@ -104,6 +104,7 @@ export const COMMERCIAL_ADS = [
     durationSec: 57,
     durationLabel: '0:57',
     src: '/audio_assets/commercial/ta/chennai_silks.mp3',
+    imageSrc: '/video_assets/commercial/ta/chennai_silks.jpg',
   },
   {
     id: 'kelloggs_chocos_en',
@@ -1084,17 +1085,17 @@ export async function calculateSequenceDuration(filePaths) {
         }
       };
 
-      // Failsafe timer (150ms) to prevent slow network from delaying announcement playback
-      const timer = setTimeout(() => done(0.8), 150);
+      // Failsafe timer (300ms) so slow Wi-Fi clips never delay playback startup
+      const timer = setTimeout(() => done(0.85), 300);
 
       audio.onloadedmetadata = () => {
         clearTimeout(timer);
-        done(audio.duration || 0.8);
+        done((audio.duration && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : 0.85);
       };
 
       audio.onerror = () => {
         clearTimeout(timer);
-        done(0.8);
+        done(0.85);
       };
     });
   });
@@ -1181,11 +1182,13 @@ function synthesizeRailwayChime(audioContext) {
  * Guaranteed zero overlap across language switches, train changes, and operational phases.
  */
 export class RailwayAnnouncementPlayer {
-  constructor({ onProgress, onEnded, onError } = {}) {
+  constructor({ onProgress, onEnded, onError, onAutoplayBlocked } = {}) {
     this.onProgress = onProgress || (() => {});
     this.onEnded = onEnded || (() => {});
     this.onError = onError || (() => {});
+    this.onAutoplayBlocked = onAutoplayBlocked || null;
     this.isPlaying = false;
+    this.isPaused = false;
     this.currentAudio = null;
     this.ambienceAudio = null;
     this.audioContext = null;
@@ -1197,11 +1200,94 @@ export class RailwayAnnouncementPlayer {
     this.animId = null;
     this.pauseTimeout = null;
     this.pauseStart = 0;
+    this.pauseRemainingMs = 0;
     this.sessionId = 0;
     this.langMeta = null;
   }
 
-  async play({ sequence, withChime = true, withAmbience = true, withChirp = true }) {
+  unlock() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        if (!this.audioContext) {
+          this.audioContext = new AudioCtx();
+        }
+        if (this.audioContext.state === 'suspended') {
+          this.audioContext.resume().catch(() => {});
+        }
+        const buf = this.audioContext.createBuffer(1, 1, 22050);
+        const src = this.audioContext.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.audioContext.destination);
+        src.start(0);
+      }
+    } catch (e) {}
+  }
+
+  pause() {
+    if (!this.isPlaying || this.isPaused) return;
+    this.isPaused = true;
+
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+
+    if (this.pauseTimeout) {
+      clearTimeout(this.pauseTimeout);
+      this.pauseTimeout = null;
+      const elapsedPause = Math.max(0, performance.now() - this.pauseStart);
+      const itemDur = ((this.sequence[this.currentIndex]?.pauseMs) || 400);
+      this.pauseRemainingMs = Math.max(20, itemDur - elapsedPause);
+    }
+
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+      } catch (e) {}
+    }
+
+    if (this.ambienceAudio) {
+      try {
+        this.ambienceAudio.pause();
+      } catch (e) {}
+    }
+  }
+
+  resume() {
+    if (!this.isPlaying || !this.isPaused) return;
+    this.isPaused = false;
+    const activeSession = this.sessionId;
+
+    if (this.ambienceAudio) {
+      this.ambienceAudio.play().catch(() => {});
+    }
+
+    const item = this.sequence[this.currentIndex];
+    if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
+      const remain = this.pauseRemainingMs > 0 ? this.pauseRemainingMs : item.pauseMs;
+      this.pauseStart = performance.now() - (item.pauseMs - remain);
+      this.pauseTimeout = setTimeout(() => {
+        this.pauseTimeout = null;
+        this.pauseRemainingMs = 0;
+        if (!this.isPlaying || this.isPaused || this.sessionId !== activeSession) return;
+        this.elapsedBefore += (this.durations[this.currentIndex] || item.pauseMs / 1000);
+        this.currentIndex++;
+        this._playNext(activeSession);
+      }, remain);
+    } else if (this.currentAudio) {
+      this.currentAudio.play().catch((err) => {
+        if (err?.name === 'NotAllowedError' && this.onAutoplayBlocked) {
+          this.stop();
+          this.onAutoplayBlocked(err);
+        }
+      });
+    }
+
+    this._startProgressLoop(activeSession);
+  }
+
+  async play({ sequence, withChime = true, withAmbience = true, withChirp = true, preloadMetadata = true }) {
     // 1. Invalidate any ongoing run immediately and halt all active sounds
     this.stop();
 
@@ -1226,6 +1312,24 @@ export class RailwayAnnouncementPlayer {
     this.sequence = fullSequence;
     this.currentIndex = 0;
     this.elapsedBefore = 0;
+    this.lastReportedCurrent = 0;
+
+    // Avoid firing 18 simultaneous HTTP preloads on mobile Wi-Fi unless requested
+    const metaPromise = preloadMetadata
+      ? calculateSequenceDuration(this.sequence)
+      : Promise.resolve((() => {
+          const durations = this.sequence.map((item) => {
+            if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
+              return item.pauseMs / 1000;
+            }
+            const itemSrc = typeof item === 'string' ? item : (item?.src || '');
+            return itemSrc.includes('mic_chirp') ? 0.35 : 0.85;
+          });
+          return {
+            durations,
+            total: durations.reduce((sum, d) => sum + d, 0),
+          };
+        })());
 
     // 3. Play authentic station ambient background noise from start to finish
     if (withAmbience) {
@@ -1251,8 +1355,8 @@ export class RailwayAnnouncementPlayer {
       if (!this.isPlaying || this.sessionId !== currentSessionId) return;
     }
 
-    // 5. Pre-calculate total duration with fast failsafe
-    const meta = await calculateSequenceDuration(this.sequence);
+    // 5. Resolve pre-calculated real durations cleanly
+    const meta = await metaPromise;
     if (!this.isPlaying || this.sessionId !== currentSessionId) return;
 
     this.totalDuration = meta.total;
@@ -1266,9 +1370,19 @@ export class RailwayAnnouncementPlayer {
         if (!this.langMeta[l]) {
           this.langMeta[l] = { total: 0, startIdx: idx, endIdx: idx };
         }
-        this.langMeta[l].total += (this.durations[idx] || 0.8);
+        this.langMeta[l].total += (this.durations[idx] || 0.85);
         this.langMeta[l].endIdx = idx;
       }
+    });
+
+    this.onProgress({
+      current: 0,
+      total: this.totalDuration || 1,
+      index: 0,
+      file: '',
+      activeLang: null,
+      langProgress: {},
+      clipTime: 0,
     });
 
     // 6. Begin strictly sequential chain
@@ -1277,7 +1391,7 @@ export class RailwayAnnouncementPlayer {
   }
 
   _playNext(currentSessionId) {
-    if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+    if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) return;
 
     if (this.currentIndex >= this.sequence.length) {
       const finalProgress = {};
@@ -1326,6 +1440,19 @@ export class RailwayAnnouncementPlayer {
     const src = typeof item === 'string' ? item : (item?.src || '');
     const audio = new Audio(src);
     this.currentAudio = audio;
+    const stepIdx = this.currentIndex;
+
+    audio.onloadedmetadata = () => {
+      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
+        const prevDur = this.durations[stepIdx] || 0;
+        const delta = audio.duration - prevDur;
+        if (Math.abs(delta) > 0.02) {
+          this.durations[stepIdx] = audio.duration;
+          this.totalDuration = Math.max(0.5, this.totalDuration + delta);
+        }
+      }
+    };
 
     let advanced = false;
     const advanceStep = (success = false) => {
@@ -1333,6 +1460,7 @@ export class RailwayAnnouncementPlayer {
       advanced = true;
 
       // Unhook listeners to avoid duplicate callbacks
+      audio.onloadedmetadata = null;
       audio.onended = null;
       audio.onerror = null;
 
@@ -1344,7 +1472,15 @@ export class RailwayAnnouncementPlayer {
       }
 
       if (success) {
-        this.elapsedBefore += (this.durations[this.currentIndex] || audio.duration || 0);
+        const realDur = (audio.duration && isFinite(audio.duration) && audio.duration > 0)
+          ? audio.duration
+          : (this.durations[stepIdx] || 0);
+        const prevDur = this.durations[stepIdx] || realDur;
+        if (Math.abs(realDur - prevDur) > 0.02) {
+          this.durations[stepIdx] = realDur;
+          this.totalDuration = Math.max(0.5, this.totalDuration + (realDur - prevDur));
+        }
+        this.elapsedBefore += realDur;
       }
       this.currentIndex++;
       this._playNext(currentSessionId);
@@ -1364,6 +1500,11 @@ export class RailwayAnnouncementPlayer {
         // Paused or stopped deliberately, do NOT advance
         return;
       }
+      if (err.name === 'NotAllowedError' && this.onAutoplayBlocked) {
+        this.stop();
+        this.onAutoplayBlocked(err);
+        return;
+      }
       console.warn(`[AudioEngine] Playback error: ${src}`, err);
       advanceStep(false);
     });
@@ -1371,7 +1512,7 @@ export class RailwayAnnouncementPlayer {
 
   _startProgressLoop(currentSessionId) {
     const update = () => {
-      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+      if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) return;
 
       const currentItem = this.sequence[this.currentIndex];
       const src = typeof currentItem === 'string' ? currentItem : (currentItem?.src || '');
@@ -1379,7 +1520,9 @@ export class RailwayAnnouncementPlayer {
       const currentClipTime = (currentItem && typeof currentItem === 'object' && typeof currentItem.pauseMs === 'number')
         ? Math.min(currentItem.pauseMs / 1000, Math.max(0, (performance.now() - this.pauseStart) / 1000))
         : (this.currentAudio ? this.currentAudio.currentTime : 0);
-      const current = Math.min(this.totalDuration, this.elapsedBefore + currentClipTime);
+      const rawCurrent = Math.min(this.totalDuration, this.elapsedBefore + currentClipTime);
+      const current = Math.max(this.lastReportedCurrent || 0, rawCurrent);
+      this.lastReportedCurrent = current;
 
       const langProgress = {};
       if (this.langMeta) {
@@ -1425,6 +1568,9 @@ export class RailwayAnnouncementPlayer {
     // Invalidate running session immediately
     this.sessionId++;
     this.isPlaying = false;
+    this.isPaused = false;
+    this.pauseRemainingMs = 0;
+    this.lastReportedCurrent = 0;
     this.langMeta = null;
 
     if (this.animId) {
@@ -1459,5 +1605,404 @@ export class RailwayAnnouncementPlayer {
       }
       this.ambienceAudio = null;
     }
+  }
+}
+
+const DECODED_BUFFER_CACHE = new Map();
+let sharedMobileAudioCtx = null;
+
+function getMobileAudioContext() {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedMobileAudioCtx) {
+    sharedMobileAudioCtx = new AudioCtx();
+  }
+  return sharedMobileAudioCtx;
+}
+
+/**
+ * Pure Gapless WebAudio Player for mobile phones:
+ * Stitches speech clips into a single continuous AudioBuffer on AudioContext so
+ * Android/iOS Chrome NEVER pops up media download controls or notification bars,
+ * plays with zero inter-clip clicks/gaps, and drives a true 60fps hardware clock.
+ */
+export class WebAudioAnnouncementPlayer {
+  constructor({ onProgress, onEnded, onError, onAutoplayBlocked } = {}) {
+    this.onProgress = onProgress || (() => {});
+    this.onEnded = onEnded || (() => {});
+    this.onError = onError || (() => {});
+    this.onAutoplayBlocked = onAutoplayBlocked || null;
+    this.isPlaying = false;
+    this.isPaused = false;
+    this.totalDuration = 0;
+    this.pausedOffset = 0;
+    this.startedAtCtxTime = 0;
+    this.combinedBuffer = null;
+    this.ambienceBuffer = null;
+    this.withAmbience = false;
+    this.contentStartSec = 0;
+    this.contentEndSec = 0;
+    this.sourceNode = null;
+    this.ambienceNode = null;
+    this.ambienceGain = null;
+    this.masterGain = null;
+    this.isMuted = false;
+    this.manualSourceStop = false;
+    this.animId = null;
+    this.sessionId = 0;
+  }
+
+  setMuted(muted) {
+    this.isMuted = Boolean(muted);
+    try {
+      const ctx = getMobileAudioContext();
+      if (!this.isMuted) {
+        this.unlock();
+      }
+      if (ctx && this.masterGain) {
+        this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : 1, ctx.currentTime);
+      }
+    } catch (e) {}
+  }
+
+  unlock() {
+    try {
+      const ctx = getMobileAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (e) {}
+  }
+
+  async _decodeClip(ctx, url) {
+    if (DECODED_BUFFER_CACHE.has(url)) {
+      return DECODED_BUFFER_CACHE.get(url);
+    }
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arr);
+    DECODED_BUFFER_CACHE.set(url, decoded);
+    return decoded;
+  }
+
+  async play({
+    sequence,
+    withChime = true,
+    withAmbience = true,
+    withChirp = true,
+    withOpeningChirp = withChirp,
+    withClosingChirp = withChirp,
+    muted,
+  }) {
+    this.stop();
+    const currentSessionId = ++this.sessionId;
+    this.isPlaying = true;
+    this.isPaused = false;
+    this.pausedOffset = 0;
+    if (typeof muted === 'boolean') {
+      this.isMuted = muted;
+    }
+    this.withAmbience = Boolean(withAmbience);
+    this.contentStartSec = 0;
+    this.contentEndSec = 0;
+
+    const ctx = getMobileAudioContext();
+    if (!ctx) {
+      this.isPlaying = false;
+      this.onError(new Error('WebAudio unavailable'));
+      return;
+    }
+
+    if (ctx.state === 'suspended') {
+      try {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 120)),
+        ]);
+      } catch (e) {}
+    }
+
+    // Normalize caller sequence (strip redundant chirps so protocol order is always exact)
+    const contentSeq = (sequence || [])
+      .filter((item) => {
+        if (item && typeof item === 'object' && typeof item.pauseMs === 'number') return true;
+        const src = typeof item === 'string' ? item : (item?.src || '');
+        if (!src || src.includes('mic_chirp') || src.includes('railway_chime')) return false;
+        return true;
+      })
+      .map((item) =>
+        item && typeof item === 'object' && typeof item.pauseMs === 'number'
+          ? { pauseMs: item.pauseMs, role: 'content' }
+          : { src: typeof item === 'string' ? item : item.src, role: 'content' }
+      );
+
+    const orderedPlan = [];
+    if (withChime) {
+      orderedPlan.push({ src: '/audio_assets/railway_chime.mp3', role: 'protocol' });
+    }
+    if (withOpeningChirp) {
+      orderedPlan.push({ src: '/audio_assets/mic_chirp.mp3', role: 'protocol' });
+    }
+    orderedPlan.push(...contentSeq);
+    if (withClosingChirp) {
+      orderedPlan.push({ src: '/audio_assets/mic_chirp.mp3', role: 'protocol' });
+    }
+
+    try {
+      const ambiencePromise = withAmbience
+        ? this._decodeClip(ctx, '/audio_assets/station_ambience.mp3').catch(() => null)
+        : Promise.resolve(null);
+
+      const foregroundPromise = Promise.all(
+        orderedPlan.map(async (item) => {
+          if (typeof item.pauseMs === 'number') {
+            return { pauseSec: item.pauseMs / 1000, role: item.role };
+          }
+          try {
+            const buf = await this._decodeClip(ctx, item.src);
+            return buf ? { buffer: buf, role: item.role } : null;
+          } catch (e) {
+            return null;
+          }
+        })
+      );
+
+      const [ambBuf, decodedSegments] = await Promise.all([ambiencePromise, foregroundPromise]);
+
+      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+
+      const validSegments = decodedSegments.filter(Boolean);
+      if (validSegments.length === 0) {
+        this.stop();
+        this.onEnded();
+        return;
+      }
+
+      const sampleRate = ctx.sampleRate || 44100;
+      let maxChannels = 1;
+      let totalSamples = 0;
+
+      for (const seg of validSegments) {
+        if (seg.buffer) {
+          maxChannels = Math.max(maxChannels, Math.min(2, seg.buffer.numberOfChannels));
+          totalSamples += seg.buffer.length;
+        } else if (seg.pauseSec) {
+          totalSamples += Math.round(seg.pauseSec * sampleRate);
+        }
+      }
+
+      if (totalSamples <= 0) {
+        this.stop();
+        this.onEnded();
+        return;
+      }
+
+      const combined = ctx.createBuffer(maxChannels, totalSamples, sampleRate);
+      let cursor = 0;
+      let contentStartSample = null;
+      let contentEndSample = null;
+
+      for (const seg of validSegments) {
+        const segStart = cursor;
+        if (seg.buffer) {
+          const buf = seg.buffer;
+          for (let ch = 0; ch < maxChannels; ch++) {
+            const targetData = combined.getChannelData(ch);
+            const srcChannel = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
+            targetData.set(srcChannel, cursor);
+          }
+          cursor += buf.length;
+        } else if (seg.pauseSec) {
+          cursor += Math.round(seg.pauseSec * sampleRate);
+        }
+
+        if (seg.role === 'content') {
+          if (contentStartSample === null) contentStartSample = segStart;
+          contentEndSample = cursor;
+        }
+      }
+
+      this.ambienceBuffer = ambBuf || null;
+      this.combinedBuffer = combined;
+      this.totalDuration = combined.duration;
+      this.contentStartSec = contentStartSample !== null ? contentStartSample / sampleRate : 0;
+      this.contentEndSec = contentEndSample !== null ? contentEndSample / sampleRate : this.totalDuration;
+
+      this.onProgress({
+        current: 0,
+        total: this.totalDuration,
+        adClipActive: this.contentStartSec <= 0,
+        clipTime: 0,
+      });
+
+      this._startFromOffset(0, currentSessionId);
+    } catch (err) {
+      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+      this.stop();
+      this.onError(err);
+    }
+  }
+
+  _startFromOffset(offsetSec, currentSessionId) {
+    const ctx = getMobileAudioContext();
+    if (!ctx || !this.combinedBuffer || !this.isPlaying || this.sessionId !== currentSessionId) return;
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    if (ctx.state === 'suspended' && !this.isMuted && this.onAutoplayBlocked) {
+      this.pausedOffset = Math.min(Math.max(0, offsetSec), Math.max(0, this.totalDuration - 0.01));
+      this.isPaused = true;
+      this.onProgress({
+        current: this.pausedOffset,
+        total: this.totalDuration,
+        adClipActive: false,
+        clipTime: 0,
+      });
+      this.onAutoplayBlocked(new Error('AudioContext suspended'));
+      return;
+    }
+
+    this._stopSourceOnly();
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(this.isMuted ? 0 : 1, ctx.currentTime);
+    master.connect(ctx.destination);
+    this.masterGain = master;
+
+    const safeOffset = Math.min(Math.max(0, offsetSec), Math.max(0, this.totalDuration - 0.01));
+    const source = ctx.createBufferSource();
+    source.buffer = this.combinedBuffer;
+    source.connect(master);
+    this.manualSourceStop = false;
+    this.sourceNode = source;
+    this.startedAtCtxTime = ctx.currentTime - safeOffset;
+
+    // Continuous authentic station background ambience loop mixed smoothly
+    if (this.withAmbience && this.ambienceBuffer) {
+      try {
+        const amb = ctx.createBufferSource();
+        amb.buffer = this.ambienceBuffer;
+        amb.loop = true;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.28, ctx.currentTime);
+        amb.connect(gain);
+        gain.connect(master);
+        const ambOffset = safeOffset % Math.max(0.1, this.ambienceBuffer.duration);
+        amb.start(0, ambOffset);
+        this.ambienceNode = amb;
+        this.ambienceGain = gain;
+      } catch (e) {}
+    }
+
+    source.onended = () => {
+      if (this.manualSourceStop || !this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) {
+        return;
+      }
+      this.onProgress({
+        current: this.totalDuration,
+        total: this.totalDuration,
+        adClipActive: false,
+        clipTime: Math.max(0, this.contentEndSec - this.contentStartSec),
+      });
+      this.stop();
+      this.onEnded();
+    };
+
+    source.start(0, safeOffset);
+    this._startProgressLoop(currentSessionId);
+  }
+
+  _startProgressLoop(currentSessionId) {
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+    const ctx = getMobileAudioContext();
+    const tick = () => {
+      if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId || !ctx) return;
+      const elapsed = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
+      const adClipActive = elapsed >= this.contentStartSec && elapsed < this.contentEndSec;
+      const clipTime = Math.max(0, elapsed - this.contentStartSec);
+      this.onProgress({
+        current: elapsed,
+        total: this.totalDuration,
+        adClipActive,
+        clipTime,
+      });
+      this.animId = requestAnimationFrame(tick);
+    };
+    this.animId = requestAnimationFrame(tick);
+  }
+
+  _stopSourceOnly() {
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+    if (this.sourceNode) {
+      this.manualSourceStop = true;
+      try {
+        this.sourceNode.onended = null;
+        this.sourceNode.stop();
+        this.sourceNode.disconnect();
+      } catch (e) {}
+      this.sourceNode = null;
+    }
+    if (this.ambienceNode) {
+      try {
+        this.ambienceNode.stop();
+        this.ambienceNode.disconnect();
+      } catch (e) {}
+      this.ambienceNode = null;
+    }
+    if (this.ambienceGain) {
+      try {
+        this.ambienceGain.disconnect();
+      } catch (e) {}
+      this.ambienceGain = null;
+    }
+    if (this.masterGain) {
+      try {
+        this.masterGain.disconnect();
+      } catch (e) {}
+      this.masterGain = null;
+    }
+  }
+
+  pause() {
+    if (!this.isPlaying || this.isPaused) return;
+    const ctx = getMobileAudioContext();
+    if (ctx) {
+      this.pausedOffset = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
+    }
+    this.isPaused = true;
+    this._stopSourceOnly();
+  }
+
+  resume() {
+    if (!this.isPlaying || !this.isPaused) return;
+    this.isPaused = false;
+    this._startFromOffset(this.pausedOffset, this.sessionId);
+  }
+
+  stop() {
+    this.sessionId++;
+    this.isPlaying = false;
+    this.isPaused = false;
+    this.pausedOffset = 0;
+    this.combinedBuffer = null;
+    this.ambienceBuffer = null;
+    this.withAmbience = false;
+    this._stopSourceOnly();
   }
 }

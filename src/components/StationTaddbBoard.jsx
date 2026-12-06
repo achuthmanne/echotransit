@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { getIstNowMinutes, resolveTrainLifecycle } from '../utils/stationLifecycleEngine';
 
 const ROWS_PER_PAGE = 5;
 
@@ -10,133 +11,25 @@ const ZONE_FULL_NAMES = {
   ECoR: 'EAST COAST RAILWAY',
 };
 
-const IST_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Kolkata',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-function getIstNowMinutes() {
-  const parts = IST_TIME_FORMATTER.formatToParts(new Date());
-  const map = {};
-  parts.forEach((p) => {
-    map[p.type] = p.value;
-  });
-  const h = parseInt(map.hour || '0', 10) || 0;
-  const m = parseInt(map.minute || '0', 10) || 0;
-  return h * 60 + m;
-}
-
-function parseTimeToMinutes(hhmm) {
-  if (!hhmm || !hhmm.includes(':')) return 0;
-  const [hStr, mStr] = hhmm.split(':');
-  const h = Math.min(23, Math.max(0, parseInt(hStr, 10) || 0));
-  const m = Math.min(59, Math.max(0, parseInt(mStr, 10) || 0));
-  return h * 60 + m;
-}
-
-function addMinutesFormatted(baseHHMM, addMins) {
-  const total = (parseTimeToMinutes(baseHHMM) + addMins) % 1440;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function formatDelayShort(delayHours, delayMinutes) {
-  const totalMins = (delayHours || 0) * 60 + (delayMinutes || 0);
-  const h = Math.floor(totalMins / 60);
-  const m = totalMins % 60;
-  return `LATE +${h}:${String(m).padStart(2, '0')}`;
-}
-
-/**
- * Computes real-time TADDB status, expected time, A/D tag, platform, and priority tier.
- */
-function resolveTrainBoardRow(train, station, nowMinutes, override) {
-  const rawPf = parseInt(((override?.platform || train.platform || 'PF 1').replace(/\D/g, '')), 10) || 1;
-  const clampedPf = Math.min(station.platforms || 10, Math.max(1, rawPf));
-  const pfDisplay = String(clampedPf).padStart(2, '0');
-
-  const isTerminating = train.toKey === station.audioKey;
-  const isOriginating = train.fromKey === station.audioKey;
-  const baseAd = isTerminating ? 'TR' : isOriginating ? 'D' : 'A';
-
-  const baseSta = train.sta || '06:45';
-  const staMin = parseTimeToMinutes(baseSta);
-
-  // Circular delta relative to current IST minute: [-60 .. +1379]
-  let diffMin = staMin - nowMinutes;
-  if (diffMin < -60) diffMin += 1440;
-  if (diffMin >= 1380) diffMin -= 1440;
-
-  if (override) {
-    const ph = override.phase;
-    if (ph === 'cancelled') {
-      return { tier: 0, sortDelta: diffMin, time: '--:--', ad: baseAd, status: 'CANCELLED', tone: 'red', pf: '--' };
-    }
-    if (ph === 'platform_change') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: isTerminating ? 'TR' : 'A', status: 'PF CHANGED', tone: 'red', pf: pfDisplay };
-    }
-    if (ph === 'diverted') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: baseAd, status: 'DIVERTED', tone: 'amber', pf: pfDisplay };
-    }
-    if (ph === 'delayed') {
-      const totalDelay = (override.delayHours || 0) * 60 + (override.delayMinutes || 0);
-      if (totalDelay === 0) {
-        return { tier: 0, sortDelta: diffMin, time: baseSta, ad: baseAd, status: 'RIGHT TIME', tone: 'green', pf: pfDisplay };
-      }
-      return {
-        tier: 0,
-        sortDelta: diffMin + totalDelay,
-        time: override.etaTime || addMinutesFormatted(baseSta, totalDelay),
-        ad: baseAd,
-        status: formatDelayShort(override.delayHours, override.delayMinutes),
-        tone: 'amber',
-        pf: pfDisplay,
-      };
-    }
-    if (ph === 'approaching') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: isTerminating ? 'TR' : 'A', status: 'APPROACHING', tone: 'amber', pf: pfDisplay };
-    }
-    if (ph === 'arrival' || ph === 'halting') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: ph === 'halting' ? 'A/D' : 'A', status: 'ARRIVED', tone: 'green', pf: pfDisplay };
-    }
-    if (ph === 'departure') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: 'D', status: 'READY', tone: 'amber', pf: pfDisplay };
-    }
-    if (ph === 'terminated') {
-      return { tier: 0, sortDelta: diffMin, time: baseSta, ad: 'TR', status: 'ARRIVED', tone: 'green', pf: pfDisplay };
-    }
-  }
-
-  // Autonomous NTES Real-Time Clock Lifecycle
-  if (diffMin >= -10 && diffMin <= 0) {
-    return { tier: 0, sortDelta: diffMin, time: baseSta, ad: isTerminating ? 'TR' : isOriginating ? 'D' : 'A', status: 'ARRIVED', tone: 'green', pf: pfDisplay };
-  }
-  if (diffMin > 0 && diffMin <= 15) {
-    return { tier: 0, sortDelta: diffMin, time: baseSta, ad: isOriginating ? 'D' : 'A', status: 'APPROACHING', tone: 'amber', pf: pfDisplay };
-  }
-  if (diffMin < -10) {
-    return { tier: 2, sortDelta: diffMin + 1440, time: baseSta, ad: baseAd, status: 'ON TIME', tone: 'green', pf: pfDisplay };
-  }
-
-  return { tier: 1, sortDelta: diffMin, time: baseSta, ad: baseAd, status: 'ON TIME', tone: 'green', pf: pfDisplay };
-}
-
 export default function StationTaddbBoard({
   station,
   trains,
   trainTranslations,
   liveTrainOverrides,
 }) {
-  const [nowMinutes, setNowMinutes] = useState(getIstNowMinutes);
+  const [clockTick, setClockTick] = useState(() => ({
+    nowMinutes: getIstNowMinutes(),
+    nowMs: Date.now(),
+  }));
   const [pageIndex, setPageIndex] = useState(0);
   const [langCycleIdx, setLangCycleIdx] = useState(0);
 
   useEffect(() => {
     const clockTimer = setInterval(() => {
-      setNowMinutes(getIstNowMinutes());
+      setClockTick({
+        nowMinutes: getIstNowMinutes(),
+        nowMs: Date.now(),
+      });
     }, 15000);
     return () => clearInterval(clockTimer);
   }, []);
@@ -164,7 +57,7 @@ export default function StationTaddbBoard({
   const sortedRows = useMemo(() => {
     const rows = (trains || []).map((train) => {
       const override = liveTrainOverrides?.[train.no] || null;
-      const meta = resolveTrainBoardRow(train, station, nowMinutes, override);
+      const meta = resolveTrainLifecycle(train, station, clockTick.nowMinutes, override, clockTick.nowMs);
       return { train, ...meta };
     });
 
@@ -173,7 +66,7 @@ export default function StationTaddbBoard({
       return a.sortDelta - b.sortDelta;
     });
     return rows;
-  }, [trains, station, nowMinutes, liveTrainOverrides]);
+  }, [trains, station, clockTick, liveTrainOverrides]);
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / ROWS_PER_PAGE));
 
