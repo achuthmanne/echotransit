@@ -4216,37 +4216,98 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
 
         </div>
       ) : activeMode ? (
-          <div className="w-full max-w-xl bg-black border border-zinc-800 rounded-xl p-8 flex flex-col items-center text-center">
-            <div className="w-14 h-14 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-white mb-4">
+          <div className="w-full max-w-xl rounded-2xl bg-zinc-950/95 border border-zinc-800/90 p-7 sm:p-9 flex flex-col items-center text-center shadow-[0_24px_64px_rgba(0,0,0,0.9)] animate-fadeIn">
+            {/* Top Status Badge */}
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] font-semibold font-sans text-amber-300 uppercase tracking-[0.14em] mb-5">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              <span>Not Ready Yet &bull; In Development</span>
+            </div>
+
+            {/* Clean Vehicle Module Mark */}
+            <div className="w-16 h-16 rounded-2xl bg-black border border-zinc-800 flex items-center justify-center mb-4 shadow-inner">
               <img
                 src={
                   activeMode === 'road'
                     ? '/road_coach_bus.png'
                     : '/air_plane_cockpit.png'
                 }
-                alt="Active Mode Vehicle"
-                className="h-10 w-auto object-contain"
+                alt={activeMode === 'road' ? 'Roadways Fleet Console' : 'Airways Terminal Console'}
+                className="h-10 w-auto object-contain opacity-90"
               />
             </div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-sans text-zinc-300 uppercase tracking-widest mb-3">
-              <span className="w-1.5 h-1.5 rounded-full bg-white" />
-              <span>Dedicated {activeMode.toUpperCase()} Engine • Active</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+
+            <h2 className="text-2xl sm:text-[28px] font-bold text-white tracking-tight">
               {activeMode === 'road'
                 ? 'Roadways Fleet Console'
                 : 'Airways Terminal Console'}
             </h2>
-            <p className="text-sm text-zinc-400 mt-2 max-w-md">
-              Route: <span className="font-sans font-medium text-white">/console/{activeMode}</span> • Multi-lingual automated dispatch &amp; real-time passenger sync engine.
+
+            <p className="text-[13px] sm:text-sm text-zinc-400 leading-relaxed mt-2.5 max-w-md">
+              This console is currently not ready yet. We are building{' '}
+              {activeMode === 'road'
+                ? 'multi-bay terminal dispatch, dynamic bus route scheduling, and passenger QR sync'
+                : 'boarding gate chimes, gate-change alerts, and flight passenger QR sync'}
+              . <span className="text-zinc-200 font-medium">Once ready, you can use this console right here.</span>
             </p>
-            <div className="mt-8 flex gap-3">
+
+            {/* Clean SaaS Readiness Pipeline Status */}
+            <div className="w-full mt-6 rounded-xl bg-black border border-zinc-800/90 divide-y divide-zinc-900 text-left overflow-hidden">
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="text-xs font-medium text-zinc-200 truncate">
+                    EchoTransit Core PA &amp; QR Sync Architecture
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400 shrink-0">
+                  Live
+                </span>
+              </div>
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  <span className="text-xs font-medium text-zinc-300 truncate">
+                    {activeMode === 'road'
+                      ? 'Bus Terminal Bay & Route Telemetry Engine'
+                      : 'Airport Gate, Flight Feed & Zone Audio Engine'}
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300 shrink-0">
+                  Building
+                </span>
+              </div>
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-600 shrink-0" />
+                  <span className="text-xs font-medium text-zinc-400 truncate">
+                    Operator Dispatch UI &amp; Mobile QR Release
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 shrink-0">
+                  Upcoming
+                </span>
+              </div>
+            </div>
+
+            {/* Action Controls */}
+            <div className="w-full mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => onSelectMode ? onSelectMode(null) : null}
-                className="px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs sm:text-[13px] font-medium text-white transition-colors cursor-pointer select-none"
+                onClick={() => (onSelectMode ? onSelectMode('rail') : null)}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-white hover:bg-zinc-200 text-black text-xs sm:text-[13px] font-semibold tracking-tight transition-colors cursor-pointer select-none inline-flex items-center justify-center gap-2"
               >
-                ← Switch Mode
+                <span>Open Live Railway Console</span>
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onSelectMode ? onSelectMode(null) : null)}
+                className="w-full sm:w-auto px-4 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs sm:text-[13px] font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer select-none"
+              >
+                &larr; Switch Mode
               </button>
             </div>
           </div>
