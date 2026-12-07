@@ -76,7 +76,9 @@ export default function StationCommercialAndQrPanel({
 }) {
   const videoRef = useRef(null);
   const prevClipActiveRef = useRef(false);
+  const shareTimerRef = useRef(null);
   const [playlistIdx, setPlaylistIdx] = useState(0);
+  const [shareFeedback, setShareFeedback] = useState(''); // '' | 'copied' | 'shared'
   const [resolvedOrigin, setResolvedOrigin] = useState(() =>
     typeof window !== 'undefined' ? window.location.origin : ''
   );
@@ -103,6 +105,185 @@ export default function StationCommercialAndQrPanel({
   const qrTargetUrl = `${resolvedOrigin}/live/${stationCode}`;
 
   const qrSvgData = useMemo(() => buildScannableQrSvgData(qrTargetUrl), [qrTargetUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    };
+  }, []);
+
+  const showShareStatus = (status) => {
+    setShareFeedback(status);
+    if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = setTimeout(() => setShareFeedback(''), 2200);
+  };
+
+  const drawRoundedRectPath = (ctx, x, y, w, h, r) => {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  };
+
+  const renderQrCardPngBlob = async () => {
+    const W = 800;
+    const H = 960;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Pure crisp white standee background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    // Header Title & Station Subtitle
+    ctx.fillStyle = '#09090b';
+    ctx.textAlign = 'center';
+    ctx.font = '700 28px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText(`${station?.name || stationCode} (${stationCode})`, W / 2, 74);
+
+    ctx.fillStyle = '#52525b';
+    ctx.font = '500 18px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Live Station Board & Multilingual PA Sync', W / 2, 108);
+
+    // Subtle hairline separator
+    ctx.strokeStyle = '#e4e4e7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(88, 134);
+    ctx.lineTo(W - 88, 134);
+    ctx.stroke();
+
+    // Draw High-Contrast QR Matrix
+    const qrAreaSize = 620;
+    const qrLeft = (W - qrAreaSize) / 2;
+    const qrTop = 166;
+    const scale = qrAreaSize / viewBoxSize;
+
+    // Corner finder eyes
+    ctx.fillStyle = '#09090b';
+    for (const { r, c } of qrSvgData.finders) {
+      const fx = qrLeft + (c + quietPad) * scale;
+      const fy = qrTop + (r + quietPad) * scale;
+      drawRoundedRectPath(ctx, fx, fy, 7 * scale, 7 * scale, 1.45 * scale);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      drawRoundedRectPath(ctx, fx + scale, fy + scale, 5 * scale, 5 * scale, 0.9 * scale);
+      ctx.fill();
+
+      ctx.fillStyle = '#09090b';
+      drawRoundedRectPath(ctx, fx + 2 * scale, fy + 2 * scale, 3 * scale, 3 * scale, 0.65 * scale);
+      ctx.fill();
+    }
+
+    // Data modules
+    ctx.fillStyle = '#09090b';
+    for (const { r, c } of qrSvgData.cells) {
+      drawRoundedRectPath(
+        ctx,
+        qrLeft + (c + quietPad + 0.04) * scale,
+        qrTop + (r + quietPad + 0.04) * scale,
+        0.92 * scale,
+        0.92 * scale,
+        0.22 * scale
+      );
+      ctx.fill();
+    }
+
+    // Transparent EchoTransit Logo in center cutout
+    if (qrSvgData.logoBox) {
+      await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const lx = qrLeft + (qrSvgData.logoBox.x + quietPad) * scale;
+          const ly = qrTop + (qrSvgData.logoBox.y + quietPad) * scale;
+          const lw = qrSvgData.logoBox.w * scale;
+          const lh = qrSvgData.logoBox.h * scale;
+          ctx.drawImage(img, lx, ly, lw, lh);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = '/logo.png';
+      });
+    }
+
+    // Bottom scan instruction inside card
+    ctx.fillStyle = '#09090b';
+    ctx.font = '600 22px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('Scan with Phone Camera', W / 2, 846);
+
+    ctx.fillStyle = '#71717a';
+    ctx.font = '500 17px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('No app required  •  EchoTransit Live Passenger Sync', W / 2, 882);
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  };
+
+  const triggerQrDownload = (blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `EchoTransit-${stationCode}-QR.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadQr = async () => {
+    const blob = await renderQrCardPngBlob();
+    if (!blob) return;
+    triggerQrDownload(blob);
+    showShareStatus('saved');
+  };
+
+  const handleShareQr = async () => {
+    const blob = await renderQrCardPngBlob();
+    if (!blob) return;
+
+    const qrFile = new File([blob], `EchoTransit-${stationCode}-QR.png`, {
+      type: 'image/png',
+    });
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      (!navigator.canShare || navigator.canShare({ files: [qrFile] }))
+    ) {
+      try {
+        await navigator.share({
+          files: [qrFile],
+          title: `${station?.name || stationCode} (${stationCode}) • EchoTransit QR`,
+          text: `Scan this EchoTransit QR with your phone camera for live announcements at ${station?.name || stationCode}.`,
+        });
+        showShareStatus('shared');
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+
+    // Desktop fallback: copy PNG QR image directly to clipboard for easy WhatsApp/chat paste, else download PNG
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator?.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showShareStatus('copied');
+        return;
+      }
+    } catch (e) {}
+
+    triggerQrDownload(blob);
+    showShareStatus('saved');
+  };
 
   // Sync playlist cursor cleanly when junction changes or user picks a specific video ad
   useEffect(() => {
@@ -343,6 +524,62 @@ export default function StationCommercialAndQrPanel({
                   <circle cx="12" cy="13" r="3" />
                 </svg>
                 <span>No app required &bull; Instant browser sync</span>
+              </div>
+
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleShareQr}
+                  className="h-8 px-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-[11px] font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {shareFeedback === 'shared' || shareFeedback === 'copied' ? (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      <span className="text-emerald-300">
+                        {shareFeedback === 'copied' ? 'QR Copied' : 'QR Shared'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="18" cy="5" r="3" />
+                        <circle cx="6" cy="12" r="3" />
+                        <circle cx="18" cy="19" r="3" />
+                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                      </svg>
+                      <span>Share QR</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadQr}
+                  aria-label="Download QR image"
+                  title="Save QR PNG card"
+                  className="h-8 px-3 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-[11px] font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  {shareFeedback === 'saved' ? (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      <span className="text-emerald-300">Saved</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="7 10 12 15 17 10" />
+                        <line x1="12" y1="15" x2="12" y2="3" />
+                      </svg>
+                      <span>Save QR</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </div>
