@@ -285,10 +285,7 @@ export default function StationCommercialAndQrPanel({
           </div>
 
           <div className="w-full flex-1 rounded-lg border border-zinc-800/90 bg-zinc-950/60 p-6 flex flex-col items-center justify-center text-center">
-            <div
-              className="p-3.5 rounded-xl bg-white shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
-              title={qrTargetUrl}
-            >
+            <div className="p-3.5 rounded-xl bg-white shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
               <svg
                 viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
                 className="w-44 h-44 sm:w-48 sm:h-48 block"
@@ -333,21 +330,20 @@ export default function StationCommercialAndQrPanel({
               </svg>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-5 flex flex-col items-center">
               <h4 className="text-sm font-semibold text-white tracking-tight">
-                Scan for Live Station Board
+                Scan with Phone Camera
               </h4>
-              <p className="text-xs text-zinc-400 mt-1 max-w-[230px] leading-relaxed">
-                Live arrivals, coach positions &amp; multilingual announcements for {station?.name}
+              <p className="text-xs text-zinc-400 mt-1.5 max-w-[240px] leading-relaxed">
+                Open your mobile camera to sync live train status, coach positions &amp; multilingual announcements for {station?.name}.
               </p>
-              <a
-                href={qrTargetUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-block mt-2.5 text-[11px] font-mono text-zinc-400 hover:text-white underline underline-offset-4 break-all transition-colors"
-              >
-                /live/{stationCode}
-              </a>
+              <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-300 tracking-wide">
+                <svg className="w-3.5 h-3.5 text-zinc-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                  <circle cx="12" cy="13" r="3" />
+                </svg>
+                <span>No app required &bull; Instant browser sync</span>
+              </div>
             </div>
           </div>
         </div>
