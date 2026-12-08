@@ -13,6 +13,7 @@ import {
 } from '../utils/announcementAudioEngine';
 import { subscribeStationBroadcast } from '../utils/liveBroadcastSync';
 import { getIstNowMinutes, resolveTrainLifecycle } from '../utils/stationLifecycleEngine';
+import TrainCoachFormationStrip from './TrainCoachFormationStrip';
 
 const LANG_KEY_MAP = {
   te: 'telugu',
@@ -436,6 +437,15 @@ export default function StationLiveWelcomePage({ stationCode }) {
 
   // Mirrors Console StationTaddbBoard: whenever this train serves the active station, keep Electric Board synced live
   const isTrainOnNtesBoard = Boolean(selectedTrainEntry);
+
+  const liveTrainCoaches = useMemo(() => {
+    if (!selectedTrainEntry) return [];
+    const customRake = stationOverrides?.__customRakes?.[selectedTrainEntry.train.no];
+    if (Array.isArray(customRake) && customRake.length > 0) return customRake;
+    const overrideCoaches = stationOverrides?.[selectedTrainEntry.train.no]?.coaches;
+    if (Array.isArray(overrideCoaches) && overrideCoaches.length > 0) return overrideCoaches;
+    return Array.isArray(selectedTrainEntry.train.coaches) ? selectedTrainEntry.train.coaches : [];
+  }, [selectedTrainEntry, stationOverrides]);
 
   const electricBoardTrainName = useMemo(() => {
     if (!selectedTrainEntry) return '';
@@ -1560,6 +1570,11 @@ export default function StationLiveWelcomePage({ stationCode }) {
                       </div>
                     </div>
                   </div>
+                )}
+
+                {/* Horizontal Scrolling White-Outline Train & Coach Formation Strip Below Live Board */}
+                {isTrainOnNtesBoard && liveTrainCoaches.length > 0 && (
+                  <TrainCoachFormationStrip coaches={liveTrainCoaches} />
                 )}
 
                 {/* Side-by-Side Quick Switch Actions Below Board */}

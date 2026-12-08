@@ -1125,14 +1125,17 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
     return () => clearInterval(clockTimer);
   }, []);
 
-  // Sync manual station display board overrides to connected passenger phones cleanly
+  // Sync manual station display board & rake overrides to connected passenger phones cleanly
   useEffect(() => {
     publishStationBroadcast({
       stationCode: selectedStation.code,
       syncType: 'overrides',
-      overrides: liveTrainOverrides,
+      overrides: {
+        ...liveTrainOverrides,
+        __customRakes: customTrainRakes,
+      },
     });
-  }, [selectedStation.code, liveTrainOverrides]);
+  }, [selectedStation.code, liveTrainOverrides, customTrainRakes]);
 
   // Keep long multi-language broadcasts alive on server relay for full mic duration
   useEffect(() => {
