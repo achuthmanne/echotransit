@@ -1177,9 +1177,182 @@ function synthesizeRailwayChime(audioContext) {
   });
 }
 
+const DECODED_BUFFER_CACHE = new Map();
+const DECODED_BUFFER_INFLIGHT = new Map();
+let sharedAnnouncementAudioCtx = null;
+
+function getSharedAudioContext() {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAnnouncementAudioCtx) {
+    sharedAnnouncementAudioCtx = new AudioCtx();
+  }
+  return sharedAnnouncementAudioCtx;
+}
+
+function unlockSharedAudioContext() {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch (e) {}
+}
+
 /**
- * High-performance gapless concatenative player for Indian Railway announcements.
- * Guaranteed zero overlap across language switches, train changes, and operational phases.
+ * Fetches and decodes a single clip once into the shared in-memory AudioBuffer cache,
+ * deduplicating concurrent requests for repeated digits/phrases within the same sequence.
+ */
+async function decodeCachedAudioClip(ctx, url) {
+  if (!url) return null;
+  if (DECODED_BUFFER_CACHE.has(url)) {
+    return DECODED_BUFFER_CACHE.get(url);
+  }
+  if (DECODED_BUFFER_INFLIGHT.has(url)) {
+    return DECODED_BUFFER_INFLIGHT.get(url);
+  }
+
+  const task = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      DECODED_BUFFER_CACHE.set(url, decoded);
+      return decoded;
+    } catch (e) {
+      return null;
+    } finally {
+      DECODED_BUFFER_INFLIGHT.delete(url);
+    }
+  })();
+
+  DECODED_BUFFER_INFLIGHT.set(url, task);
+  return task;
+}
+
+/**
+ * Decodes all clips in parallel and stitches them sample-accurately into one continuous
+ * AudioBuffer with exact timeline segment markers and per-language durations.
+ */
+async function assembleGaplessAudioPlan(ctx, orderedPlan, withAmbience) {
+  const ambiencePromise = withAmbience
+    ? decodeCachedAudioClip(ctx, '/audio_assets/station_ambience.mp3')
+    : Promise.resolve(null);
+
+  const foregroundPromise = Promise.all(
+    orderedPlan.map(async (item) => {
+      if (item && typeof item.pauseMs === 'number') {
+        return {
+          pauseSec: item.pauseMs / 1000,
+          role: item.role || 'content',
+          lang: item.lang || null,
+          src: '',
+          isPause: true,
+        };
+      }
+      const src = typeof item === 'string' ? item : (item?.src || '');
+      const buf = await decodeCachedAudioClip(ctx, src);
+      return buf
+        ? {
+            buffer: buf,
+            role: item?.role || 'content',
+            lang: item?.lang || null,
+            src,
+            isPause: false,
+          }
+        : null;
+    })
+  );
+
+  const [ambienceBuffer, decodedSegments] = await Promise.all([ambiencePromise, foregroundPromise]);
+  const validSegments = decodedSegments.filter(Boolean);
+  if (validSegments.length === 0) {
+    return null;
+  }
+
+  const sampleRate = ctx.sampleRate || 44100;
+  let maxChannels = 1;
+  let totalSamples = 0;
+
+  for (const seg of validSegments) {
+    if (seg.buffer) {
+      maxChannels = Math.max(maxChannels, Math.min(2, seg.buffer.numberOfChannels));
+      totalSamples += seg.buffer.length;
+    } else if (seg.pauseSec) {
+      totalSamples += Math.round(seg.pauseSec * sampleRate);
+    }
+  }
+
+  if (totalSamples <= 0) return null;
+
+  const combinedBuffer = ctx.createBuffer(maxChannels, totalSamples, sampleRate);
+  const segments = [];
+  const langTotals = {};
+  let cursor = 0;
+  let contentStartSample = null;
+  let contentEndSample = null;
+
+  for (let idx = 0; idx < validSegments.length; idx++) {
+    const seg = validSegments[idx];
+    const segStart = cursor;
+    if (seg.buffer) {
+      const buf = seg.buffer;
+      for (let ch = 0; ch < maxChannels; ch++) {
+        const targetData = combinedBuffer.getChannelData(ch);
+        const srcChannel = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
+        targetData.set(srcChannel, cursor);
+      }
+      cursor += buf.length;
+    } else if (seg.pauseSec) {
+      cursor += Math.round(seg.pauseSec * sampleRate);
+    }
+
+    const startSec = segStart / sampleRate;
+    const endSec = cursor / sampleRate;
+    const durSec = endSec - startSec;
+    segments.push({
+      index: idx,
+      startSec,
+      endSec,
+      src: seg.src || '',
+      lang: seg.lang || null,
+      isPause: Boolean(seg.isPause),
+      role: seg.role,
+    });
+
+    if (seg.lang) {
+      langTotals[seg.lang] = (langTotals[seg.lang] || 0) + durSec;
+    }
+    if (seg.role === 'content') {
+      if (contentStartSample === null) contentStartSample = segStart;
+      contentEndSample = cursor;
+    }
+  }
+
+  return {
+    combinedBuffer,
+    ambienceBuffer: ambienceBuffer || null,
+    totalDuration: combinedBuffer.duration,
+    contentStartSec: contentStartSample !== null ? contentStartSample / sampleRate : 0,
+    contentEndSec: contentEndSample !== null ? contentEndSample / sampleRate : combinedBuffer.duration,
+    segments,
+    langTotals,
+  };
+}
+
+/**
+ * High-performance gapless WebAudio player for the Station Console.
+ * Stitches all speech clips into a single continuous AudioBuffer so multi-language
+ * announcements stream with zero inter-clip HTTP or HTMLAudio lag while reporting
+ * exact per-language and commercial clip synchronization progress.
  */
 export class RailwayAnnouncementPlayer {
   constructor({ onProgress, onEnded, onError, onAutoplayBlocked } = {}) {
@@ -1189,436 +1362,312 @@ export class RailwayAnnouncementPlayer {
     this.onAutoplayBlocked = onAutoplayBlocked || null;
     this.isPlaying = false;
     this.isPaused = false;
-    this.currentAudio = null;
-    this.ambienceAudio = null;
-    this.audioContext = null;
-    this.currentIndex = 0;
-    this.sequence = [];
-    this.durations = [];
     this.totalDuration = 0;
-    this.elapsedBefore = 0;
+    this.pausedOffset = 0;
+    this.startedAtCtxTime = 0;
+    this.combinedBuffer = null;
+    this.ambienceBuffer = null;
+    this.withAmbience = true;
+    this.segments = [];
+    this.langTotals = {};
+    this.sourceNode = null;
+    this.ambienceNode = null;
+    this.ambienceGain = null;
+    this.masterGain = null;
+    this.manualSourceStop = false;
     this.animId = null;
-    this.pauseTimeout = null;
-    this.pauseStart = 0;
-    this.pauseRemainingMs = 0;
     this.sessionId = 0;
-    this.langMeta = null;
   }
 
   unlock() {
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        if (!this.audioContext) {
-          this.audioContext = new AudioCtx();
-        }
-        if (this.audioContext.state === 'suspended') {
-          this.audioContext.resume().catch(() => {});
-        }
-        const buf = this.audioContext.createBuffer(1, 1, 22050);
-        const src = this.audioContext.createBufferSource();
-        src.buffer = buf;
-        src.connect(this.audioContext.destination);
-        src.start(0);
-      }
-    } catch (e) {}
+    unlockSharedAudioContext();
   }
 
   pause() {
     if (!this.isPlaying || this.isPaused) return;
+    const ctx = getSharedAudioContext();
+    if (ctx) {
+      this.pausedOffset = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
+    }
     this.isPaused = true;
-
-    if (this.animId) {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
-    }
-
-    if (this.pauseTimeout) {
-      clearTimeout(this.pauseTimeout);
-      this.pauseTimeout = null;
-      const elapsedPause = Math.max(0, performance.now() - this.pauseStart);
-      const itemDur = ((this.sequence[this.currentIndex]?.pauseMs) || 400);
-      this.pauseRemainingMs = Math.max(20, itemDur - elapsedPause);
-    }
-
-    if (this.currentAudio) {
-      try {
-        this.currentAudio.pause();
-      } catch (e) {}
-    }
-
-    if (this.ambienceAudio) {
-      try {
-        this.ambienceAudio.pause();
-      } catch (e) {}
-    }
+    this._stopSourceOnly();
   }
 
   resume() {
     if (!this.isPlaying || !this.isPaused) return;
     this.isPaused = false;
-    const activeSession = this.sessionId;
-
-    if (this.ambienceAudio) {
-      this.ambienceAudio.play().catch(() => {});
-    }
-
-    const item = this.sequence[this.currentIndex];
-    if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
-      const remain = this.pauseRemainingMs > 0 ? this.pauseRemainingMs : item.pauseMs;
-      this.pauseStart = performance.now() - (item.pauseMs - remain);
-      this.pauseTimeout = setTimeout(() => {
-        this.pauseTimeout = null;
-        this.pauseRemainingMs = 0;
-        if (!this.isPlaying || this.isPaused || this.sessionId !== activeSession) return;
-        this.elapsedBefore += (this.durations[this.currentIndex] || item.pauseMs / 1000);
-        this.currentIndex++;
-        this._playNext(activeSession);
-      }, remain);
-    } else if (this.currentAudio) {
-      this.currentAudio.play().catch((err) => {
-        if (err?.name === 'NotAllowedError' && this.onAutoplayBlocked) {
-          this.stop();
-          this.onAutoplayBlocked(err);
-        }
-      });
-    }
-
-    this._startProgressLoop(activeSession);
+    this._startFromOffset(this.pausedOffset, this.sessionId);
   }
 
-  async play({ sequence, withChime = true, withAmbience = true, withChirp = true, preloadMetadata = true }) {
-    // 1. Invalidate any ongoing run immediately and halt all active sounds
+  async play({ sequence, withChime = true, withAmbience = true, withChirp = true }) {
     this.stop();
 
-    // 2. Generate unique execution token for this session
     const currentSessionId = ++this.sessionId;
     this.isPlaying = true;
+    this.isPaused = false;
+    this.pausedOffset = 0;
+    this.withAmbience = Boolean(withAmbience);
 
-    // Ensure opening and closing mic chirps are present if withChirp is enabled
-    let fullSequence = [...sequence];
-    if (withChirp) {
-      const firstSrc = typeof fullSequence[0] === 'string' ? fullSequence[0] : (fullSequence[0]?.src || '');
-      if (fullSequence.length > 0 && firstSrc !== '/audio_assets/mic_chirp.mp3') {
-        fullSequence.unshift({ src: '/audio_assets/mic_chirp.mp3', isChirp: true, lang: null });
-      }
-      const lastSrc = typeof fullSequence[fullSequence.length - 1] === 'string'
-        ? fullSequence[fullSequence.length - 1]
-        : (fullSequence[fullSequence.length - 1]?.src || '');
-      if (fullSequence.length > 0 && lastSrc !== '/audio_assets/mic_chirp.mp3') {
-        fullSequence.push({ src: '/audio_assets/mic_chirp.mp3', isChirp: true, lang: null });
-      }
+    const ctx = getSharedAudioContext();
+    if (!ctx) {
+      this.isPlaying = false;
+      this.onError(new Error('WebAudio unavailable'));
+      return;
     }
-    this.sequence = fullSequence;
-    this.currentIndex = 0;
-    this.elapsedBefore = 0;
-    this.lastReportedCurrent = 0;
 
-    // Avoid firing 18 simultaneous HTTP preloads on mobile Wi-Fi unless requested
-    const metaPromise = preloadMetadata
-      ? calculateSequenceDuration(this.sequence)
-      : Promise.resolve((() => {
-          const durations = this.sequence.map((item) => {
-            if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
-              return item.pauseMs / 1000;
-            }
-            const itemSrc = typeof item === 'string' ? item : (item?.src || '');
-            return itemSrc.includes('mic_chirp') ? 0.35 : 0.85;
-          });
-          return {
-            durations,
-            total: durations.reduce((sum, d) => sum + d, 0),
-          };
-        })());
-
-    // 3. Play authentic station ambient background noise from start to finish
-    if (withAmbience) {
+    if (ctx.state === 'suspended') {
       try {
-        const amb = new Audio('/audio_assets/station_ambience.mp3');
-        amb.loop = true;
-        amb.volume = 0.28;
-        this.ambienceAudio = amb;
-        amb.play().catch(e => console.warn('Ambience playback note:', e));
-      } catch (e) {
-        console.warn('Ambience init note:', e);
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((resolve) => setTimeout(resolve, 120)),
+        ]);
+      } catch (e) {}
+    }
+
+    const baseSequence = Array.isArray(sequence) ? [...sequence] : [];
+    if (withChirp && baseSequence.length > 0) {
+      const firstSrc = typeof baseSequence[0] === 'string' ? baseSequence[0] : (baseSequence[0]?.src || '');
+      if (firstSrc !== '/audio_assets/mic_chirp.mp3') {
+        baseSequence.unshift({ src: '/audio_assets/mic_chirp.mp3', isChirp: true, lang: null });
+      }
+      const lastSrc = typeof baseSequence[baseSequence.length - 1] === 'string'
+        ? baseSequence[baseSequence.length - 1]
+        : (baseSequence[baseSequence.length - 1]?.src || '');
+      if (lastSrc !== '/audio_assets/mic_chirp.mp3') {
+        baseSequence.push({ src: '/audio_assets/mic_chirp.mp3', isChirp: true, lang: null });
       }
     }
 
-    // 4. Play authentic 3-tone chime first if requested
+    const orderedPlan = [];
     if (withChime) {
-      if (!this.audioContext) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) this.audioContext = new AudioCtx();
+      orderedPlan.push({ src: '/audio_assets/railway_chime.mp3', role: 'protocol', lang: null });
+    }
+    for (const item of baseSequence) {
+      if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
+        orderedPlan.push({ pauseMs: item.pauseMs, role: 'content', lang: item.lang || null });
+      } else {
+        const src = typeof item === 'string' ? item : (item?.src || '');
+        if (!src) continue;
+        orderedPlan.push({
+          src,
+          role: item?.isChirp ? 'protocol' : 'content',
+          lang: item?.lang || null,
+        });
       }
-      await playRailwayChime(this.audioContext);
-      // Strictly verify session is still active after chime resolves
-      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
     }
 
-    // 5. Resolve pre-calculated real durations cleanly
-    const meta = await metaPromise;
-    if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+    try {
+      const assembled = await assembleGaplessAudioPlan(ctx, orderedPlan, this.withAmbience);
+      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
 
-    this.totalDuration = meta.total;
-    this.durations = meta.durations;
-
-    // Precompute language boundaries and total durations for live teleprompter
-    this.langMeta = {};
-    this.sequence.forEach((item, idx) => {
-      const l = typeof item === 'object' ? item?.lang : null;
-      if (l) {
-        if (!this.langMeta[l]) {
-          this.langMeta[l] = { total: 0, startIdx: idx, endIdx: idx };
-        }
-        this.langMeta[l].total += (this.durations[idx] || 0.85);
-        this.langMeta[l].endIdx = idx;
+      if (!assembled) {
+        this.stop();
+        this.onEnded();
+        return;
       }
-    });
 
-    this.onProgress({
-      current: 0,
-      total: this.totalDuration || 1,
-      index: 0,
-      file: '',
-      activeLang: null,
-      langProgress: {},
-      clipTime: 0,
-    });
+      this.combinedBuffer = assembled.combinedBuffer;
+      this.ambienceBuffer = assembled.ambienceBuffer;
+      this.totalDuration = assembled.totalDuration;
+      this.segments = assembled.segments;
+      this.langTotals = assembled.langTotals;
 
-    // 6. Begin strictly sequential chain
-    this._playNext(currentSessionId);
-    this._startProgressLoop(currentSessionId);
+      this.onProgress({
+        current: 0,
+        total: this.totalDuration || 1,
+        index: 0,
+        file: '',
+        activeLang: null,
+        langProgress: {},
+        clipTime: 0,
+      });
+
+      this._startFromOffset(0, currentSessionId);
+    } catch (err) {
+      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
+      this.stop();
+      this.onError(err);
+    }
   }
 
-  _playNext(currentSessionId) {
-    if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) return;
+  _computeTimelineState(elapsedSec) {
+    let activeSeg = null;
+    for (let i = 0; i < this.segments.length; i++) {
+      const seg = this.segments[i];
+      if (elapsedSec >= seg.startSec && elapsedSec < seg.endSec) {
+        activeSeg = seg;
+        break;
+      }
+    }
+    if (!activeSeg && this.segments.length > 0 && elapsedSec >= this.totalDuration) {
+      activeSeg = this.segments[this.segments.length - 1];
+    }
 
-    if (this.currentIndex >= this.sequence.length) {
-      const finalProgress = {};
-      if (this.langMeta) {
-        for (const lang of Object.keys(this.langMeta)) {
-          finalProgress[lang] = 1.0;
+    const langProgress = {};
+    for (const lang of Object.keys(this.langTotals)) {
+      let elapsedInLang = 0;
+      for (const seg of this.segments) {
+        if (seg.lang !== lang) continue;
+        if (elapsedSec >= seg.endSec) {
+          elapsedInLang += (seg.endSec - seg.startSec);
+        } else if (elapsedSec > seg.startSec) {
+          elapsedInLang += (elapsedSec - seg.startSec);
         }
+      }
+      const totalLangSec = this.langTotals[lang] || 1;
+      langProgress[lang] = Math.min(1.0, Math.max(0.0, elapsedInLang / totalLangSec));
+    }
+
+    return {
+      index: activeSeg ? activeSeg.index : 0,
+      file: activeSeg ? activeSeg.src : '',
+      activeLang: activeSeg ? activeSeg.lang : null,
+      langProgress,
+      clipTime: activeSeg ? Math.max(0, elapsedSec - activeSeg.startSec) : 0,
+    };
+  }
+
+  _startFromOffset(offsetSec, currentSessionId) {
+    const ctx = getSharedAudioContext();
+    if (!ctx || !this.combinedBuffer || !this.isPlaying || this.sessionId !== currentSessionId) return;
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    if (ctx.state === 'suspended' && this.onAutoplayBlocked) {
+      this.pausedOffset = Math.min(Math.max(0, offsetSec), Math.max(0, this.totalDuration - 0.01));
+      this.isPaused = true;
+      this.onAutoplayBlocked(new Error('AudioContext suspended'));
+      return;
+    }
+
+    this._stopSourceOnly();
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(1, ctx.currentTime);
+    master.connect(ctx.destination);
+    this.masterGain = master;
+
+    const safeOffset = Math.min(Math.max(0, offsetSec), Math.max(0, this.totalDuration - 0.01));
+    const source = ctx.createBufferSource();
+    source.buffer = this.combinedBuffer;
+    source.connect(master);
+    this.manualSourceStop = false;
+    this.sourceNode = source;
+    this.startedAtCtxTime = ctx.currentTime - safeOffset;
+
+    if (this.withAmbience && this.ambienceBuffer) {
+      try {
+        const amb = ctx.createBufferSource();
+        amb.buffer = this.ambienceBuffer;
+        amb.loop = true;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.28, ctx.currentTime);
+        amb.connect(gain);
+        gain.connect(master);
+        const ambOffset = safeOffset % Math.max(0.1, this.ambienceBuffer.duration);
+        amb.start(0, ambOffset);
+        this.ambienceNode = amb;
+        this.ambienceGain = gain;
+      } catch (e) {}
+    }
+
+    source.onended = () => {
+      if (this.manualSourceStop || !this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) {
+        return;
+      }
+      const finalProgress = {};
+      for (const lang of Object.keys(this.langTotals)) {
+        finalProgress[lang] = 1.0;
       }
       this.onProgress({
         current: this.totalDuration,
         total: this.totalDuration,
-        index: this.sequence.length,
+        index: this.segments.length,
         file: '',
         activeLang: null,
-        langProgress: finalProgress
+        langProgress: finalProgress,
+        clipTime: 0,
       });
       this.stop();
       this.onEnded();
-      return;
-    }
-
-    // Clean up any previously attached audio completely
-    if (this.currentAudio) {
-      try {
-        this.currentAudio.onended = null;
-        this.currentAudio.onerror = null;
-        this.currentAudio.pause();
-      } catch (e) {}
-      this.currentAudio = null;
-    }
-
-    const item = this.sequence[this.currentIndex];
-    if (item && typeof item === 'object' && typeof item.pauseMs === 'number') {
-      const pauseDurationSec = item.pauseMs / 1000;
-      this.pauseStart = performance.now();
-      this.pauseTimeout = setTimeout(() => {
-        this.pauseTimeout = null;
-        if (!this.isPlaying || this.sessionId !== currentSessionId) return;
-        this.elapsedBefore += (this.durations[this.currentIndex] || pauseDurationSec);
-        this.currentIndex++;
-        this._playNext(currentSessionId);
-      }, item.pauseMs);
-      return;
-    }
-
-    const src = typeof item === 'string' ? item : (item?.src || '');
-    const audio = new Audio(src);
-    this.currentAudio = audio;
-    const stepIdx = this.currentIndex;
-
-    audio.onloadedmetadata = () => {
-      if (!this.isPlaying || this.sessionId !== currentSessionId) return;
-      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-        const prevDur = this.durations[stepIdx] || 0;
-        const delta = audio.duration - prevDur;
-        if (Math.abs(delta) > 0.02) {
-          this.durations[stepIdx] = audio.duration;
-          this.totalDuration = Math.max(0.5, this.totalDuration + delta);
-        }
-      }
     };
 
-    let advanced = false;
-    const advanceStep = (success = false) => {
-      if (advanced) return;
-      advanced = true;
-
-      // Unhook listeners to avoid duplicate callbacks
-      audio.onloadedmetadata = null;
-      audio.onended = null;
-      audio.onerror = null;
-
-      if (!this.isPlaying || this.sessionId !== currentSessionId) {
-        try {
-          audio.pause();
-        } catch (e) {}
-        return;
-      }
-
-      if (success) {
-        const realDur = (audio.duration && isFinite(audio.duration) && audio.duration > 0)
-          ? audio.duration
-          : (this.durations[stepIdx] || 0);
-        const prevDur = this.durations[stepIdx] || realDur;
-        if (Math.abs(realDur - prevDur) > 0.02) {
-          this.durations[stepIdx] = realDur;
-          this.totalDuration = Math.max(0.5, this.totalDuration + (realDur - prevDur));
-        }
-        this.elapsedBefore += realDur;
-      }
-      this.currentIndex++;
-      this._playNext(currentSessionId);
-    };
-
-    audio.onended = () => {
-      advanceStep(true);
-    };
-
-    audio.onerror = (e) => {
-      console.warn(`[AudioEngine] Clip failed to load: ${src}`, e);
-      advanceStep(false);
-    };
-
-    audio.play().catch((err) => {
-      if (err.name === 'AbortError') {
-        // Paused or stopped deliberately, do NOT advance
-        return;
-      }
-      if (err.name === 'NotAllowedError' && this.onAutoplayBlocked) {
-        this.stop();
-        this.onAutoplayBlocked(err);
-        return;
-      }
-      console.warn(`[AudioEngine] Playback error: ${src}`, err);
-      advanceStep(false);
-    });
+    source.start(0, safeOffset);
+    this._startProgressLoop(currentSessionId);
   }
 
   _startProgressLoop(currentSessionId) {
-    const update = () => {
-      if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId) return;
-
-      const currentItem = this.sequence[this.currentIndex];
-      const src = typeof currentItem === 'string' ? currentItem : (currentItem?.src || '');
-      const activeLang = typeof currentItem === 'object' ? (currentItem?.lang || null) : null;
-      const currentClipTime = (currentItem && typeof currentItem === 'object' && typeof currentItem.pauseMs === 'number')
-        ? Math.min(currentItem.pauseMs / 1000, Math.max(0, (performance.now() - this.pauseStart) / 1000))
-        : (this.currentAudio ? this.currentAudio.currentTime : 0);
-      const rawCurrent = Math.min(this.totalDuration, this.elapsedBefore + currentClipTime);
-      const current = Math.max(this.lastReportedCurrent || 0, rawCurrent);
-      this.lastReportedCurrent = current;
-
-      const langProgress = {};
-      if (this.langMeta) {
-        for (const lang of Object.keys(this.langMeta)) {
-          const meta = this.langMeta[lang];
-          if (this.currentIndex > meta.endIdx) {
-            langProgress[lang] = 1.0;
-          } else if (this.currentIndex < meta.startIdx) {
-            langProgress[lang] = 0.0;
-          } else {
-            let elapsedInLang = 0;
-            for (let k = meta.startIdx; k < this.currentIndex; k++) {
-              if (this.sequence[k]?.lang === lang) {
-                elapsedInLang += (this.durations[k] || 0.8);
-              }
-            }
-            if (this.sequence[this.currentIndex]?.lang === lang) {
-              elapsedInLang += currentClipTime;
-            }
-            const totalInLang = meta.total || 1;
-            langProgress[lang] = Math.min(1.0, Math.max(0.0, elapsedInLang / totalInLang));
-          }
-        }
-      }
-
-      this.onProgress({
-        current,
-        total: this.totalDuration || 10,
-        index: this.currentIndex,
-        file: src,
-        activeLang,
-        langProgress,
-        clipTime: currentClipTime,
-      });
-
-      this.animId = requestAnimationFrame(update);
-    };
-
-    this.animId = requestAnimationFrame(update);
-  }
-
-  stop() {
-    // Invalidate running session immediately
-    this.sessionId++;
-    this.isPlaying = false;
-    this.isPaused = false;
-    this.pauseRemainingMs = 0;
-    this.lastReportedCurrent = 0;
-    this.langMeta = null;
-
     if (this.animId) {
       cancelAnimationFrame(this.animId);
       this.animId = null;
     }
+    const ctx = getSharedAudioContext();
+    const tick = () => {
+      if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId || !ctx) return;
+      const elapsed = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
+      const timeline = this._computeTimelineState(elapsed);
+      this.onProgress({
+        current: elapsed,
+        total: this.totalDuration || 10,
+        index: timeline.index,
+        file: timeline.file,
+        activeLang: timeline.activeLang,
+        langProgress: timeline.langProgress,
+        clipTime: timeline.clipTime,
+      });
+      this.animId = requestAnimationFrame(tick);
+    };
+    this.animId = requestAnimationFrame(tick);
+  }
 
-    if (this.pauseTimeout) {
-      clearTimeout(this.pauseTimeout);
-      this.pauseTimeout = null;
+  _stopSourceOnly() {
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
     }
-
-    if (this.currentAudio) {
+    if (this.sourceNode) {
+      this.manualSourceStop = true;
       try {
-        this.currentAudio.onended = null;
-        this.currentAudio.onerror = null;
-        this.currentAudio.pause();
-        this.currentAudio.currentTime = 0;
-      } catch (e) {
-        // ignore
-      }
-      this.currentAudio = null;
+        this.sourceNode.onended = null;
+        this.sourceNode.stop();
+        this.sourceNode.disconnect();
+      } catch (e) {}
+      this.sourceNode = null;
     }
-
-    if (this.ambienceAudio) {
+    if (this.ambienceNode) {
       try {
-        const amb = this.ambienceAudio;
-        amb.pause();
-        amb.currentTime = 0;
-      } catch (e) {
-        // ignore
-      }
-      this.ambienceAudio = null;
+        this.ambienceNode.stop();
+        this.ambienceNode.disconnect();
+      } catch (e) {}
+      this.ambienceNode = null;
+    }
+    if (this.ambienceGain) {
+      try {
+        this.ambienceGain.disconnect();
+      } catch (e) {}
+      this.ambienceGain = null;
+    }
+    if (this.masterGain) {
+      try {
+        this.masterGain.disconnect();
+      } catch (e) {}
+      this.masterGain = null;
     }
   }
-}
 
-const DECODED_BUFFER_CACHE = new Map();
-let sharedMobileAudioCtx = null;
-
-function getMobileAudioContext() {
-  if (typeof window === 'undefined') return null;
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return null;
-  if (!sharedMobileAudioCtx) {
-    sharedMobileAudioCtx = new AudioCtx();
+  stop() {
+    this.sessionId++;
+    this.isPlaying = false;
+    this.isPaused = false;
+    this.pausedOffset = 0;
+    this.combinedBuffer = null;
+    this.ambienceBuffer = null;
+    this.segments = [];
+    this.langTotals = {};
+    this._stopSourceOnly();
   }
-  return sharedMobileAudioCtx;
 }
 
 /**
@@ -1656,7 +1705,7 @@ export class WebAudioAnnouncementPlayer {
   setMuted(muted) {
     this.isMuted = Boolean(muted);
     try {
-      const ctx = getMobileAudioContext();
+      const ctx = getSharedAudioContext();
       if (!this.isMuted) {
         this.unlock();
       }
@@ -1667,30 +1716,7 @@ export class WebAudioAnnouncementPlayer {
   }
 
   unlock() {
-    try {
-      const ctx = getMobileAudioContext();
-      if (!ctx) return;
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-      const buf = ctx.createBuffer(1, 1, 22050);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start(0);
-    } catch (e) {}
-  }
-
-  async _decodeClip(ctx, url) {
-    if (DECODED_BUFFER_CACHE.has(url)) {
-      return DECODED_BUFFER_CACHE.get(url);
-    }
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const arr = await res.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(arr);
-    DECODED_BUFFER_CACHE.set(url, decoded);
-    return decoded;
+    unlockSharedAudioContext();
   }
 
   async play({
@@ -1714,7 +1740,7 @@ export class WebAudioAnnouncementPlayer {
     this.contentStartSec = 0;
     this.contentEndSec = 0;
 
-    const ctx = getMobileAudioContext();
+    const ctx = getSharedAudioContext();
     if (!ctx) {
       this.isPlaying = false;
       this.onError(new Error('WebAudio unavailable'));
@@ -1730,7 +1756,6 @@ export class WebAudioAnnouncementPlayer {
       } catch (e) {}
     }
 
-    // Normalize caller sequence (strip redundant chirps so protocol order is always exact)
     const contentSeq = (sequence || [])
       .filter((item) => {
         if (item && typeof item === 'object' && typeof item.pauseMs === 'number') return true;
@@ -1757,84 +1782,20 @@ export class WebAudioAnnouncementPlayer {
     }
 
     try {
-      const ambiencePromise = withAmbience
-        ? this._decodeClip(ctx, '/audio_assets/station_ambience.mp3').catch(() => null)
-        : Promise.resolve(null);
-
-      const foregroundPromise = Promise.all(
-        orderedPlan.map(async (item) => {
-          if (typeof item.pauseMs === 'number') {
-            return { pauseSec: item.pauseMs / 1000, role: item.role };
-          }
-          try {
-            const buf = await this._decodeClip(ctx, item.src);
-            return buf ? { buffer: buf, role: item.role } : null;
-          } catch (e) {
-            return null;
-          }
-        })
-      );
-
-      const [ambBuf, decodedSegments] = await Promise.all([ambiencePromise, foregroundPromise]);
-
+      const assembled = await assembleGaplessAudioPlan(ctx, orderedPlan, this.withAmbience);
       if (!this.isPlaying || this.sessionId !== currentSessionId) return;
 
-      const validSegments = decodedSegments.filter(Boolean);
-      if (validSegments.length === 0) {
+      if (!assembled) {
         this.stop();
         this.onEnded();
         return;
       }
 
-      const sampleRate = ctx.sampleRate || 44100;
-      let maxChannels = 1;
-      let totalSamples = 0;
-
-      for (const seg of validSegments) {
-        if (seg.buffer) {
-          maxChannels = Math.max(maxChannels, Math.min(2, seg.buffer.numberOfChannels));
-          totalSamples += seg.buffer.length;
-        } else if (seg.pauseSec) {
-          totalSamples += Math.round(seg.pauseSec * sampleRate);
-        }
-      }
-
-      if (totalSamples <= 0) {
-        this.stop();
-        this.onEnded();
-        return;
-      }
-
-      const combined = ctx.createBuffer(maxChannels, totalSamples, sampleRate);
-      let cursor = 0;
-      let contentStartSample = null;
-      let contentEndSample = null;
-
-      for (const seg of validSegments) {
-        const segStart = cursor;
-        if (seg.buffer) {
-          const buf = seg.buffer;
-          for (let ch = 0; ch < maxChannels; ch++) {
-            const targetData = combined.getChannelData(ch);
-            const srcChannel = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
-            targetData.set(srcChannel, cursor);
-          }
-          cursor += buf.length;
-        } else if (seg.pauseSec) {
-          cursor += Math.round(seg.pauseSec * sampleRate);
-        }
-
-        if (seg.role === 'content') {
-          if (contentStartSample === null) contentStartSample = segStart;
-          contentEndSample = cursor;
-        }
-      }
-
-      this.ambienceBuffer = ambBuf || null;
-      this.combinedBuffer = combined;
-      this.totalDuration = combined.duration;
-      this.contentStartSec = contentStartSample !== null ? contentStartSample / sampleRate : 0;
-      this.contentEndSec = contentEndSample !== null ? contentEndSample / sampleRate : this.totalDuration;
+      this.ambienceBuffer = assembled.ambienceBuffer;
+      this.combinedBuffer = assembled.combinedBuffer;
+      this.totalDuration = assembled.totalDuration;
+      this.contentStartSec = assembled.contentStartSec;
+      this.contentEndSec = assembled.contentEndSec;
 
       this.onProgress({
         current: 0,
@@ -1852,7 +1813,7 @@ export class WebAudioAnnouncementPlayer {
   }
 
   _startFromOffset(offsetSec, currentSessionId) {
-    const ctx = getMobileAudioContext();
+    const ctx = getSharedAudioContext();
     if (!ctx || !this.combinedBuffer || !this.isPlaying || this.sessionId !== currentSessionId) return;
 
     if (ctx.state === 'suspended') {
@@ -1887,7 +1848,6 @@ export class WebAudioAnnouncementPlayer {
     this.sourceNode = source;
     this.startedAtCtxTime = ctx.currentTime - safeOffset;
 
-    // Continuous authentic station background ambience loop mixed smoothly
     if (this.withAmbience && this.ambienceBuffer) {
       try {
         const amb = ctx.createBufferSource();
@@ -1927,7 +1887,7 @@ export class WebAudioAnnouncementPlayer {
       cancelAnimationFrame(this.animId);
       this.animId = null;
     }
-    const ctx = getMobileAudioContext();
+    const ctx = getSharedAudioContext();
     const tick = () => {
       if (!this.isPlaying || this.isPaused || this.sessionId !== currentSessionId || !ctx) return;
       const elapsed = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
@@ -1981,7 +1941,7 @@ export class WebAudioAnnouncementPlayer {
 
   pause() {
     if (!this.isPlaying || this.isPaused) return;
-    const ctx = getMobileAudioContext();
+    const ctx = getSharedAudioContext();
     if (ctx) {
       this.pausedOffset = Math.min(this.totalDuration, Math.max(0, ctx.currentTime - this.startedAtCtxTime));
     }

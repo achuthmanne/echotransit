@@ -1902,6 +1902,7 @@ export default function TransitConsolePage({ onBackToLanding, activeMode, onSele
       clearPublishedLiveBroadcast(false);
     }
 
+    railwayPlayerRef.current.unlock();
     railwayPlayerRef.current.play({
       sequence: structuredSequence,
       withChime: category !== 'commercial',

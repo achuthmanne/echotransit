@@ -76,6 +76,8 @@ export function createEchoTransitRequestHandler(httpServer = null, distDir = DIS
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
       const cacheHeader = safeRel.startsWith('assets/')
         ? 'public, max-age=31536000, immutable'
+        : (safeRel.startsWith('audio_assets/') || safeRel.startsWith('video_assets/'))
+        ? 'public, max-age=86400'
         : 'public, max-age=300';
 
       res.setHeader('Content-Type', contentType);
